@@ -679,7 +679,7 @@ mod engine {
         // Save took the error, so the engine didn't write it, and nothing was lost.
         let errors = read_log(&dir, "Error.log");
         assert!(!errors.contains("row 2 is corrupt"), "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -811,7 +811,7 @@ mod failing {
         // Save took the error, and a late value isn't lost work.
         let errors = read_log(&dir, "Error.log");
         assert!(!errors.contains("row 2 is corrupt"), "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -847,7 +847,7 @@ mod failing {
         let errors = read_log(&dir, "Error.log");
         assert!(errors.contains("row 1 is corrupt"), "{errors}");
         assert!(!errors.contains("row 2 is corrupt"), "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -897,7 +897,7 @@ mod failing {
         let errors = read_log(&dir, "Error.log");
         assert!(errors.contains("row 3 is corrupt"), "{errors}");
         assert!(!errors.contains("row 2 is corrupt"), "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -981,7 +981,7 @@ mod forwarding_after_declaration {
 
         let errors = read_log(&dir, "Error.log");
         assert!(!errors.contains("wrong type"), "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -1054,7 +1054,7 @@ mod forwarding_after_declaration {
         let errors = read_log(&dir, "Error.log");
         assert!(errors.contains("row 2 is corrupt"), "{errors}");
         assert!(!errors.contains("row 1 is corrupt"), "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 }
 
@@ -1087,24 +1087,29 @@ mod priority {
 
     #[test]
     fn an_inherited_realtime_priority_is_capped_just_below_realtime() {
-        // With a `max_priority` of 4, realtime starts at 3, so the cap is 2.
-        for realtime in [3, 4] {
-            let save = save_over(&[1, realtime], None);
-            assert_eq!(
-                save.base_priority, realtime,
-                "it's sent with the inherited priority"
-            );
+        // With a `max_priority` of 4, only 4 is realtime (80% of 4 is 3.2), so the cap is 3.
+        let save = save_over(&[1, 4], None);
+        assert_eq!(
+            save.base_priority, 4,
+            "it's sent with the inherited priority"
+        );
 
-            let ready = save.with_join_inputs(MAX_PRIORITY);
-            assert_eq!(ready.base_priority, 2);
-            assert_eq!(ready.waiting_on_join(), None, "made ready, it can run");
-        }
+        let ready = save.with_join_inputs(MAX_PRIORITY);
+        assert_eq!(ready.base_priority, 3);
+        assert_eq!(ready.waiting_on_join(), None, "made ready, it can run");
+
+        // With a `max_priority` of 1, only 1 is realtime (80% of 1 is 0.8), so the cap is 0.
+        let save = save_over(&[0, 1], None);
+        assert_eq!(save.with_join_inputs(1).base_priority, 0);
     }
 
     #[test]
     fn an_inherited_priority_below_realtime_is_kept() {
-        let save = save_over(&[0, 1], None);
-        assert_eq!(save.with_join_inputs(MAX_PRIORITY).base_priority, 1);
+        // With a `max_priority` of 4, 3 is the highest level below realtime.
+        for highest in [1, 3] {
+            let save = save_over(&[0, highest], None);
+            assert_eq!(save.with_join_inputs(MAX_PRIORITY).base_priority, highest);
+        }
     }
 
     #[test]
@@ -1121,9 +1126,9 @@ mod priority {
 
     #[test]
     fn when_every_level_is_realtime_an_inherited_priority_is_kept() {
-        // With a `max_priority` of 1, realtime starts at 0: there's no level below it to cap to.
-        let save = save_over(&[1], None);
-        assert_eq!(save.with_join_inputs(1).base_priority, 1);
+        // With a `max_priority` of 0, realtime starts at 0: there's no level below it to cap to.
+        let save = save_over(&[0], None);
+        assert_eq!(save.with_join_inputs(0).base_priority, 0);
     }
 
     #[test]

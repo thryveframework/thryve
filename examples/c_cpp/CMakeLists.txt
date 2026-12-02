@@ -10,7 +10,9 @@
 #   cmake -S . -B build -DTHRYVE_FFI_DIR=<the unzipped folder>
 #   cmake --build build
 #
-# Without the DLL, with Thryve built into each program (MSVC, this repository's library only):
+# Without the DLL, with Thryve built into each program (MSVC), against either of them: add
+# -DTHRYVE_FFI_STATIC=ON. A release download has the static library as lib/thryve_ffi_static.lib
+# (0.1.0's has none).
 #   cmake -S . -B build-static -DTHRYVE_FFI_STATIC=ON
 #   cmake --build build-static
 #
@@ -42,15 +44,9 @@ set(CMAKE_CXX_STANDARD 17)
 
 set(THRYVE_FFI_DIR "" CACHE PATH
     "The C library from a release, unzipped; empty for this repository's build")
-option(THRYVE_FFI_STATIC
-    "Build Thryve into the programs, with no DLL (MSVC, this repository's build only)" OFF)
+option(THRYVE_FFI_STATIC "Build Thryve into the programs, with no DLL (MSVC)" OFF)
 
-# The static library is in a cargo build only (a release download holds the DLL), and only MSVC can
-# link it: cargo builds it here with Rust's MSVC toolchain.
-if(THRYVE_FFI_STATIC AND THRYVE_FFI_DIR)
-    message(FATAL_ERROR "THRYVE_FFI_STATIC links the library built from this repository: a release "
-                        "download has no static library. Leave THRYVE_FFI_DIR empty.")
-endif()
+# Only MSVC can link the static library: it comes from Rust's MSVC toolchain.
 if(THRYVE_FFI_STATIC AND NOT MSVC)
     message(FATAL_ERROR "THRYVE_FFI_STATIC needs MSVC: the static library comes from Rust's MSVC "
                         "toolchain, and only MSVC can link it. Leave it off to use the DLL.")
@@ -82,10 +78,18 @@ if(NOT EXISTS "${THRYVE_FFI_INCLUDE_DIR}/thryve.h")
 endif()
 
 if(THRYVE_FFI_STATIC)
-    set(THRYVE_FFI_STATIC_LIB "${THRYVE_FFI_LIB_DIR}/thryve_ffi.lib")
+    # The static library: a release names it thryve_ffi_static.lib, since thryve_ffi.lib is the
+    # DLL's import library there. A cargo build names it thryve_ffi.lib.
+    if(THRYVE_FFI_DIR)
+        set(THRYVE_FFI_STATIC_LIB "${THRYVE_FFI_LIB_DIR}/thryve_ffi_static.lib")
+        set(THRYVE_FFI_STATIC_MISSING
+            "The 0.1.0 download has no static library: leave THRYVE_FFI_STATIC off to use its DLL.")
+    else()
+        set(THRYVE_FFI_STATIC_LIB "${THRYVE_FFI_LIB_DIR}/thryve_ffi.lib")
+        set(THRYVE_FFI_STATIC_MISSING "Run 'cargo build -p thryve_ffi' first.")
+    endif()
     if(NOT EXISTS "${THRYVE_FFI_STATIC_LIB}")
-        message(FATAL_ERROR "${THRYVE_FFI_STATIC_LIB} not found. Run 'cargo build -p thryve_ffi' "
-                            "first.")
+        message(FATAL_ERROR "${THRYVE_FFI_STATIC_LIB} not found. ${THRYVE_FFI_STATIC_MISSING}")
     endif()
 
     add_library(thryve_ffi STATIC IMPORTED)

@@ -8,13 +8,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 mod tests_logger {
-    use chrono::{DateTime, Local};
     use crossbeam::channel::bounded;
     use std::collections::HashMap;
     use std::fs::File;
 
+    use jiff::ZonedDateTime;
     use std::sync::Arc;
-    use std::time::SystemTime;
     use thryve_observers::logger::LoggerObserver;
     use thryve_utils::bases::notif::Notif;
     use thryve_utils::cfg::config::Config;
@@ -47,7 +46,7 @@ mod tests_logger {
         log_hash_map.insert(LogFileNamedInput::new_err(), Arc::new(error_log));
 
         let dir_data = DirData::new(exe_dir, log_hash_map);
-        let datetime: DateTime<Local> = SystemTime::now().into();
+        let datetime = ZonedDateTime::now();
         let meta_data = MetaData::new(datetime, dir_data);
 
         let mut ctx = Ctx::new(config, task_rx, notif_rx, status_rx, packet_handle);

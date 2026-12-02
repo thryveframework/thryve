@@ -452,19 +452,29 @@ def config_from_file(path, root_dir=None):
 
     With `root_dir`, Thryve's root folder, where its logs and graph go, is that folder rather than
     the program's, which for Python is Python's own. The C library has no setter for it: a copy of
-    the file, with `root_dir` set, is written into that folder and loaded."""
+    the file, with `root_dir` set (its line replaced, or added), is written into that folder and
+    loaded."""
     if root_dir is not None:
         root = Path(root_dir).resolve()
         root.mkdir(parents=True, exist_ok=True)
+        line = f"root_dir = {json.dumps(str(root))}"
+        text = Path(path).read_text(encoding="utf-8")
+        # The file's root_dir line if it has one; otherwise a new line at the top of its [init]
+        # section, or a new [init] section at the end. The replacements are functions, so the
+        # path's backslashes are written as they are.
         text, found = re.subn(
-            r"^root_dir\s*=.*$",
-            lambda _: f"root_dir = {json.dumps(str(root))}",
-            Path(path).read_text(encoding="utf-8"),
-            count=1,
-            flags=re.MULTILINE,
+            r"^root_dir\s*=.*$", lambda _: line, text, count=1, flags=re.MULTILINE
         )
         if not found:
-            raise Error(f"{path} has no root_dir")
+            text, found = re.subn(
+                r"^[ \t]*\[init\][ \t]*(#.*)?$",
+                lambda header: f"{header.group(0)}\n{line}",
+                text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        if not found:
+            text = f"{text.rstrip()}\n\n[init]\n{line}\n"
         path = root / "thryve.toml"
         path.write_text(text, encoding="utf-8")
     return _made(lib.thryve_config_from_file(str(path).encode()))

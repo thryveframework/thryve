@@ -21,9 +21,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
 
+  # Code behind `cfg(windows)` or `cfg(unix)` is only compiled, linted and tested on its own
+  # platform, so these jobs run on each one. macOS runs in the public repository only, where
+  # GitHub's runners are free.
   clippy:
-    name: Clippy
-    runs-on: windows-latest
+    name: Clippy (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.repository == 'thryveframework/thryve' && '["windows-latest", "ubuntu-latest", "macos-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -33,8 +40,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:
-    name: Test
-    runs-on: windows-latest
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.repository == 'thryveframework/thryve' && '["windows-latest", "ubuntu-latest", "macos-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -42,8 +53,12 @@ jobs:
       - run: cargo test --workspace --tests -- --nocapture --test-threads=1
 
   examples:
-    name: Examples
-    runs-on: windows-latest
+    name: Examples (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.repository == 'thryveframework/thryve' && '["windows-latest", "ubuntu-latest", "macos-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -52,24 +67,37 @@ jobs:
       - run: cargo build -p thryve_ffi -p thryve_examples
       - run: cmake -S examples/c_cpp -B examples/c_cpp/build
       - run: cmake --build examples/c_cpp/build --config Debug
-      # The same two programs with Thryve built into them, without the DLL.
-      - run: cmake -S examples/c_cpp -B examples/c_cpp/build-static -DTHRYVE_FFI_STATIC=ON
-      - run: cmake --build examples/c_cpp/build-static --config Debug
+      # On Windows, the same two programs with Thryve built into them, without the DLL (MSVC).
+      - if: runner.os == 'Windows'
+        run: cmake -S examples/c_cpp -B examples/c_cpp/build-static -DTHRYVE_FFI_STATIC=ON
+      - if: runner.os == 'Windows'
+        run: cmake --build examples/c_cpp/build-static --config Debug
       # Every language prints what Rust prints. Thryve's own last line names the program's folder,
       # so it's left out of the comparison.
       - name: Run the examples and compare them
         shell: bash
         run: |
+          # MSVC builds into a folder per configuration, and the generators on Linux and macOS don't.
+          # Python is python on Windows, python3 on the others.
+          if [ "$RUNNER_OS" = Windows ]; then
+            EXE=.exe CONFIG_DIR=/Debug PYTHON=python
+          else
+            EXE= CONFIG_DIR= PYTHON=python3
+          fi
           report() { "$@" | tr -d '\r' | grep -v -e '^Failed to spawn GUI' -e '^Process spawned'; }
+          versions="c cpp python"
+          if [ "$RUNNER_OS" = Windows ]; then versions="$versions c_static cpp_static"; fi
           for program in access_log projects; do
-            report target/debug/$program.exe > rust_$program.txt
-            report examples/c_cpp/build/Debug/${program}_c.exe > c_$program.txt
-            report examples/c_cpp/build/Debug/${program}_cpp.exe > cpp_$program.txt
-            report examples/c_cpp/build-static/Debug/${program}_c.exe > c_static_$program.txt
-            report examples/c_cpp/build-static/Debug/${program}_cpp.exe > cpp_static_$program.txt
-            report python examples/python/$program.py > python_$program.txt
+            report target/debug/$program$EXE > rust_$program.txt
+            report examples/c_cpp/build$CONFIG_DIR/${program}_c$EXE > c_$program.txt
+            report examples/c_cpp/build$CONFIG_DIR/${program}_cpp$EXE > cpp_$program.txt
+            if [ "$RUNNER_OS" = Windows ]; then
+              report examples/c_cpp/build-static$CONFIG_DIR/${program}_c$EXE > c_static_$program.txt
+              report examples/c_cpp/build-static$CONFIG_DIR/${program}_cpp$EXE > cpp_static_$program.txt
+            fi
+            report $PYTHON examples/python/$program.py > python_$program.txt
             cat rust_$program.txt
-            for version in c cpp c_static cpp_static python; do
+            for version in $versions; do
               diff rust_$program.txt ${version}_$program.txt
             done
           done
@@ -81,8 +109,12 @@ jobs:
           grep -qx '  largest gap: 154, after 4652353' rust_projects.txt
 
   msrv:
-    name: Minimum Rust version
-    runs-on: windows-latest
+    name: Minimum Rust version (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.repository == 'thryveframework/thryve' && '["windows-latest", "ubuntu-latest", "macos-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       # Keep this equal to `rust-version` in Cargo.toml: the oldest Rust that Thryve promises to build with.

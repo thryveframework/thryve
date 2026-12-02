@@ -20,4 +20,7 @@
 pub mod engine_lifecycle;
 pub mod ffi_lifecycle;
 pub mod plugin_pipeline;
+// It registers a real Windows service. The service on Linux and macOS is tested in
+// `engine_lifecycle`.
+#[cfg(windows)]
 pub mod windows_service_e2e;

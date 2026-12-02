@@ -18,7 +18,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # The Topology release that ships with this one, and where it's published.
-  TOPOLOGY_VERSION: "0.1.0"
+  TOPOLOGY_VERSION: "0.1.1"
   TOPOLOGY_REPO: thryveframework/thryve-topology
 
 permissions:
@@ -28,26 +28,58 @@ jobs:
   package:
     name: Build and package (${{ matrix.platform }})
     strategy:
+      # Each platform attaches its own archives, so one that fails doesn't cancel the other.
+      fail-fast: false
       matrix:
         include:
-          # One entry per platform. Thryve builds on Windows only, for now.
+          # One entry per platform: the downloads are for Windows and Linux.
           - platform: windows-x86_64
             os: windows-latest
             topology_archive: zip
             topology_program: Topology.exe
+          - platform: linux-x86_64
+            os: ubuntu-latest
+            topology_archive: tar.gz
+            topology_program: Topology
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      # On Linux the build runs in a container, which installs its own Rust (below).
+      - if: runner.os == 'Windows'
+        uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Windows'
+        uses: Swatinem/rust-cache@v2
 
-      # Release-only build. This is what produces the C library (on Windows, thryve_ffi.dll and its
-      # import library, thryve_ffi.dll.lib), and also regenerates crates/thryve_ffi/out/thryve.h and
-      # thryve_ffi.h fresh from this exact build (via build.rs), so the packaged headers always match
-      # the packaged library.
-      - run: cargo build --release -p thryve_ffi
+      # Release-only build. This is what produces the C library (on Windows, thryve_ffi.dll, its import
+      # library thryve_ffi.dll.lib, and the static library thryve_ffi.lib), and also regenerates
+      # crates/thryve_ffi/out/thryve.h and thryve_ffi.h fresh from this exact build (via build.rs), so
+      # the packaged headers always match the packaged libraries.
+      - if: runner.os == 'Windows'
+        run: cargo build --release -p thryve_ffi
+
+      # On Linux, the same build in manylinux_2_28, an old Linux image (glibc 2.28) that Python's
+      # packaging project maintains. A library loads only where glibc is at least as new as the one it
+      # was built against, so this one needs glibc 2.28 or newer, which Ubuntu 20.04, Debian 10, RHEL 8
+      # and later have. It makes libthryve_ffi.so and the static library, libthryve_ffi.a.
+      - name: Build in manylinux_2_28
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD":/work -w /work quay.io/pypa/manylinux_2_28_x86_64 bash -c '
+            set -e
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            . "$HOME/.cargo/env"
+            cargo build --release -p thryve_ffi'
+
+      # Stop here if the library needs a glibc newer than 2.28, which would shut out older distributions.
+      - name: Check the glibc it needs
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          needs=$(objdump -T target/release/libthryve_ffi.so | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+          echo "libthryve_ffi.so needs glibc $needs or newer"
+          [ "$(printf '%s\n' "$needs" 2.28 | sort -V | tail -1)" = 2.28 ]
 
       # Topology's own archive for this platform, from its release, unpacked into topology/. The archive
       # holds one folder, named like it: Topology's program, README, LICENSE and CHANGELOG.
@@ -72,23 +104,25 @@ jobs:
           everything="dist/thryve-${version}-${{ matrix.platform }}"
           topology="topology/thryve-topology-${TOPOLOGY_VERSION}-${{ matrix.platform }}"
 
-          # The C library: the headers, the library, and Thryve's licenses.
+          # The C library: the headers, the libraries, and Thryve's licenses.
           mkdir -p "$ffi/include" "$ffi/lib"
           cp crates/thryve_ffi/out/thryve.h crates/thryve_ffi/out/thryve_ffi.h "$ffi/include/"
           if [ "$RUNNER_OS" = Windows ]; then
             mkdir -p "$ffi/bin"
             cp target/release/thryve_ffi.dll "$ffi/bin/"
-            # The DLL's import library, under the name C linkers look for. The build's own
-            # thryve_ffi.lib is the static library, which would build the whole library into the
-            # program and never use the DLL.
+            # The DLL's import library, under the name C linkers look for, as in 0.1.0's download.
             cp target/release/thryve_ffi.dll.lib "$ffi/lib/thryve_ffi.lib"
+            # The static library, which builds the whole library into a program that then runs
+            # without the DLL. The build names it thryve_ffi.lib, the import library's name here.
+            cp target/release/thryve_ffi.lib "$ffi/lib/thryve_ffi_static.lib"
           else
-            cp target/release/libthryve_ffi.so "$ffi/lib/"
+            # The shared library, and the static one, which builds the whole library into a program.
+            cp target/release/libthryve_ffi.so target/release/libthryve_ffi.a "$ffi/lib/"
           fi
           cp LICENSE COMMERCIAL.md "$ffi/"
 
-          # Everything: the same, with Topology's program next to the library, where Thryve looks for
-          # it, and Topology's license.
+          # Everything: the same, with Topology's program in bin/ and Topology's license. Thryve looks
+          # for Topology next to the program that uses it, so it goes wherever that program goes.
           cp -r "$ffi" "$everything"
           mkdir -p "$everything/bin"
           cp "$topology/${{ matrix.topology_program }}" "$everything/bin/"
@@ -105,7 +139,11 @@ jobs:
           cd dist
           for folder in */; do
             name="${folder%/}"
-            7z a "../out/${name}.zip" "$name" > /dev/null
+            if command -v 7z > /dev/null; then
+              7z a "../out/${name}.zip" "$name" > /dev/null
+            else
+              python3 -m zipfile -c "../out/${name}.zip" "$name"
+            fi
             tar -czf "../out/${name}.tar.gz" "$name"
           done
           ls -l ../out

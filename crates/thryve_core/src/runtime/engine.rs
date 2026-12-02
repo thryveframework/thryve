@@ -51,6 +51,7 @@ use thryve_utils::cfg::config::Config;
 use thryve_utils::cfg::ctx::Ctx;
 use thryve_utils::cfg::metrics::Metrics;
 use thryve_utils::errors::get_err_oneline;
+use thryve_utils::extras::misc::make_plural;
 use thryve_utils::extras::named_input::NamedInput;
 use thryve_utils::graphs::graph::TopologyNode;
 use thryve_utils::packets::notif_topology::TopologyModifier;
@@ -1227,7 +1228,7 @@ impl Engine {
     ///
     /// The engine is the only reader of its mailboxes, so a thread that's still running may be
     /// blocked on a full one, waiting for the engine. Each round reads what's waiting in all four
-    /// (see [`finalize_mailboxes`](Self::finalize_mailboxes)) and sleeps 10 ms if nothing came
+    /// (see [`finalize_mailboxes`](Self::finalize_mailboxes)) and sleeps 1 ms if nothing came
     /// in. That's a fixed tick, not `idle_wait`: a thread finishing doesn't arrive in a mailbox,
     /// so the wait has to look again soon.
     ///
@@ -1266,7 +1267,7 @@ impl Engine {
         let mut is_later_than_grace_period = false;
 
         // Each round: stop waiting once the deadline has passed; otherwise read what's waiting in
-        // the mailboxes, which unblocks a thread waiting on a full one, and sleep a 10 ms tick
+        // the mailboxes, which unblocks a thread waiting on a full one, and sleep a 1 ms tick
         // only when nothing came in.
         while handles.iter().any(|(handle, _)| !handle.is_finished()) {
             if grace_period_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -1281,7 +1282,7 @@ impl Engine {
                 &mut fc.status_reps,
                 logger.clone(),
             ) {
-                thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(1));
             }
         }
 
@@ -2460,8 +2461,16 @@ impl FinalizeCollection {
 
         // The one line: `Main.log` after the service's Stop, `Error.log` otherwise.
         s += &format!(
-            "thryve exited leaving {} things not done: {} lost tasks, {} lost notifications, {} lost task results, {} still running",
-            total, count_tasks, count_notifs, count_results, self.still_running
+            "thryve exited leaving {} {} not done: {} lost {}, {} lost {}, {} lost task {}, {} still running",
+            total,
+            make_plural(total, String::from("thing")),
+            count_tasks,
+            make_plural(count_tasks, String::from("task")),
+            count_notifs,
+            make_plural(count_notifs, String::from("notification")),
+            count_results,
+            make_plural(count_results, String::from("result")),
+            self.still_running
         );
 
         if is_service_normal_shutdown {

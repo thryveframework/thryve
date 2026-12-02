@@ -394,9 +394,9 @@ mod tests_extras {
 
                 // Assert - just verify it returns a valid DateTime
                 // We can't check exact value, but we can check it's not far off
-                let now: chrono::DateTime<chrono::Local> = chrono::Local::now();
-                let diff = (dt.timestamp() - now.timestamp()).abs();
-                assert!(diff < 2, "DateTime should be within 2 seconds of now");
+                let now = jiff::ZonedDateTime::now();
+                let diff = now.duration_since(&dt).as_secs_f64().abs();
+                assert!(diff < 2.0, "DateTime should be within 2 seconds of now");
             }
 
             #[test]
@@ -406,8 +406,8 @@ mod tests_extras {
                 let dt2 = misc::get_current_date_time();
 
                 // Assert - second should be >= first (within reason)
-                let diff = (dt2.timestamp() - dt1.timestamp()).abs();
-                assert!(diff < 1, "Two calls should return times within 1 second");
+                let diff = dt2.duration_since(&dt1).as_secs_f64().abs();
+                assert!(diff < 1.0, "Two calls should return times within 1 second");
             }
         }
 

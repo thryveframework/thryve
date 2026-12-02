@@ -13,7 +13,7 @@
 [dependencies]
 
     # External Dependencies.
-    chrono.workspace = true
+    jiff.workspace = true
     crossbeam.workspace = true
     crossbeam-skiplist.workspace = true
     serde.workspace = true

@@ -262,7 +262,7 @@ impl LoggerObserver {
 
         // Extract the notification type and timestamp for logging purposes.
         let notif_type = notif.notif_type();
-        let timestamp = notif.timestamp;
+        let timestamp = notif.timestamp.clone();
 
         // If the notification is successfully downcasted to a `Log` type,
         // extract the log file name from the notification and log the message

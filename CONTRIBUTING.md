@@ -30,7 +30,7 @@ Thank you for your interest in contributing to Thryve! This document provides gu
 
 ### Prerequisites
 
-- **Windows** - Thryve builds on Windows only, for now.
+- **Windows, Linux or macOS** - Thryve builds on all three.
 - **Rust, latest stable** - [Install Rust](https://rustup.rs/). Nothing older than 1.98 can build it: the code uses `Path::is_empty`, new in 1.98.
 - **Git** - Version control
 - **GitHub account** - For submitting pull requests

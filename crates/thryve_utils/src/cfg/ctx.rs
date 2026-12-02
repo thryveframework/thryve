@@ -31,8 +31,8 @@
 //! - Log file names for the logger observer
 
 use crossbeam::channel::Receiver;
+use jiff::ZonedDateTime;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use crate::bases::notif::Notif;
 use crate::bases::observer::Observer;
@@ -267,7 +267,12 @@ impl Ctx {
             .get(&LogFileNamedInput::new_err());
 
         if let Some(file) = error_log {
-            let line = log_line(SystemTime::now(), "STARTUP", "Error", &get_err_oneline(err));
+            let line = log_line(
+                ZonedDateTime::now(),
+                "STARTUP",
+                "Error",
+                &get_err_oneline(err),
+            );
             write_line(file, &line);
         }
     }

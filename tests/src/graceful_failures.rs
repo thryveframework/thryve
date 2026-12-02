@@ -41,11 +41,11 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
 use crossbeam::channel::bounded;
 use crossbeam_skiplist::SkipSet;
+use jiff::ZonedDateTime;
 
 use thryve_utils::bases::notif::Notif;
 use thryve_utils::bases::observer::Observer;
@@ -111,7 +111,7 @@ fn ctx_with_files(dir: &Path, graph_mode: bool) -> Ctx {
 
     let mut dir_data = DirData::new(dir.to_path_buf(), log_files);
     dir_data.dir_paths.insert(DirName::Topology, topology_dir);
-    let datetime: DateTime<Local> = SystemTime::now().into();
+    let datetime = ZonedDateTime::now();
 
     let mut ctx = Ctx::new(
         Config::default(),
@@ -131,7 +131,7 @@ fn bare_ctx() -> Ctx {
     let (status_tx, status_rx) = crossbeam::channel::unbounded();
     let packet_handle = PacketHandle::new(task_tx, notif_tx, status_tx, false);
     let dir_data = DirData::new(std::env::temp_dir(), HashMap::new());
-    let datetime: DateTime<Local> = SystemTime::now().into();
+    let datetime = ZonedDateTime::now();
 
     let mut ctx = Ctx::new(
         Config::default(),
@@ -350,7 +350,7 @@ mod messages {
     #[test]
     fn log_lines_escape_control_characters() {
         let line = log_line(
-            SystemTime::now(),
+            ZonedDateTime::now(),
             "LOGGING",
             "Log",
             "first\nsecond\r\tthird\u{1b}[31m",
@@ -830,7 +830,7 @@ mod logger {
 
         let notif = Log::log("logger line".to_string(), "Main");
         let log = notif.notif_core.as_any().downcast_ref::<Log>().unwrap();
-        log.display(SystemTime::now(), "Log", None, Arc::new(read_only));
+        log.display(ZonedDateTime::now(), "Log", None, Arc::new(read_only));
 
         // Nothing reached the file, and the process is still running.
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "");

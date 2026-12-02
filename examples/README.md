@@ -137,8 +137,9 @@ programs are `access_log_c`, `projects_c`, `access_log_cpp` and `projects_cpp`, 
 `examples/c_cpp/build/` (in `examples/c_cpp/build/Debug/` with Visual Studio), with a copy of the
 DLL next to them.
 
-**Without the DLL.** With MSVC, CMake can build Thryve into each program instead. This needs this
-repository's build of the library: a release download holds only the DLL.
+**Without the DLL.** With MSVC, CMake can build Thryve into each program instead, from this
+repository's build of the library or from a release download (with `-DTHRYVE_FFI_DIR` as above;
+0.1.0's download has no static library).
 
 ```text
 cmake -S examples/c_cpp -B examples/c_cpp/build-static -DTHRYVE_FFI_STATIC=ON
@@ -180,8 +181,9 @@ program is Python's own.
 Thryve prints lines of its own around the reports: `loaded plugin: <its type>` as it loads each
 plugin, and one at the end about the run's task graph. Graph mode is on in `data/thryve.toml`, so
 Thryve writes the graph to `topology/topology_export.ron`, next to the logs, and opens it in
-[Topology](https://github.com/thryveframework/thryve-topology) if `Topology.exe` is next to the
-program. When it isn't, the last line says where Thryve looked.
+[Topology](https://github.com/thryveframework/thryve-topology) if it's next to the program
+(`Topology.exe` on Windows, `Topology` on Linux and macOS). When it isn't, the last line says where
+Thryve looked.
 
 ## The sample log
 

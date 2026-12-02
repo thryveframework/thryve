@@ -27,7 +27,7 @@
 //! Any struct implementing the [`NotifLogic`] trait can serve as the core
 //! of a notification, enabling flexible and extensible notification handling
 //! throughout the system.
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 
 use crate::errors::{NameInputType, NamingError};
 use crate::extras::named_input::NamedInput;
@@ -35,7 +35,6 @@ use crate::graphs::callsite::TaskCallSite;
 use crate::traits::notif_logic::NotifLogic;
 use crate::traits::packets::Packet;
 use std::fmt::Display;
-use std::time::SystemTime;
 
 /// Core notification structure for the Thryve notification system.
 ///
@@ -94,18 +93,17 @@ pub struct Notif {
     /// Core logic implementing custom notification behavior.
     pub notif_core: Box<dyn NotifLogic>,
     /// Time when the notification was created.
-    pub timestamp: SystemTime,
+    pub timestamp: ZonedDateTime,
 }
 
 impl Display for Notif {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let datetime: DateTime<Local> = self.timestamp.into();
         write!(
             f,
             "notification type: {}, notification receiver: {}, creation time: {}",
             self.notif_type,
             self.notif_receiver,
-            datetime.format("%Y-%m-%d %H:%M:%S"),
+            self.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
         )
     }
 }
@@ -171,7 +169,7 @@ impl Notif {
             callsite: None,
             notif_receiver: NamedInput::new(notif_receiver, NameInputType::NotifReceiver)?,
             notif_core,
-            timestamp: SystemTime::now(),
+            timestamp: ZonedDateTime::now(),
         })
     }
 
@@ -224,7 +222,7 @@ impl Notif {
             callsite: None,
             notif_receiver,
             notif_core,
-            timestamp: SystemTime::now(),
+            timestamp: ZonedDateTime::now(),
         }
     }
 }

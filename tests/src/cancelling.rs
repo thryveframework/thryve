@@ -1217,7 +1217,7 @@ mod shutdown {
 
         // Thumbnail took the error, so nothing was lost.
         let errors = read_log(&dir, "Error.log");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
         assert!(!errors.contains("photo.png is corrupt"), "{errors}");
     }
 }

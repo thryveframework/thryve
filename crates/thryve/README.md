@@ -10,7 +10,7 @@ This is the main entry point crate for using Thryve from Rust — it re-exports 
 cargo add thryve
 ```
 
-Thryve builds on Windows only, for now. What changed in each release is in the [changelog](https://github.com/thryveframework/thryve/blob/main/CHANGELOG.md).
+Thryve builds on Windows, Linux and macOS. What changed in each release is in the [changelog](https://github.com/thryveframework/thryve/blob/main/CHANGELOG.md).
 
 ## Table of Contents
 
@@ -35,13 +35,13 @@ Thryve is designed around three main pillars:
 - **Priority-based scheduling** with aging mechanism to prevent task starvation
 - **Typed tasks with follow-ups, splits, joins and fan-out**: a task's value, or its own error, goes to the task declared after it with `then`; work splits over several tasks with `split_into`, several tasks share one follow-up with `join`, and several follow-ups share one result with `fan_out`, so plugins combine without knowing each other
 - **Cancelling**: `cancel` on a typed task's handle keeps a task that hasn't started from running, and the work that only it needed stops too: the tasks a join still waits for, the tasks a follow-up's chain was waiting on, and the task a fan-out group follows once every follower is cancelled
-- **Graceful shutdown** with pause/resume capabilities
+- **Graceful shutdown**, and pause/resume as a Windows service
 - **Thread-safe** concurrent data structures using `crossbeam`
 - **Configurable** via TOML with sensible defaults
 - **Extensible** through plugins and observers
 - **Production-ready** logging with timestamped, categorized output
 - **Graph visualization** for task topology analysis (debug mode)
-- **Runs interactively or as a Windows service**
+- **Runs interactively or as a service**: under Windows's service manager, or systemd or launchd on Linux and macOS
 
 ## Architecture
 
@@ -352,7 +352,7 @@ Everything usable from Rust is re-exported under `thryve::`:
 |------|-------------|
 | `thryve::prelude` | One import for typed work: `AdvTask`, `AdvTaskHandle`, `FanoutGroup`, `Handoff`, `JoinHandoff`, `Joinable`, `PacketHandle`, `ThryveError` |
 | `thryve::run::run_interactive` | Interactive mode: `summon_requirements`, `run_interactive` |
-| `thryve::run::run_service` | Windows service mode: `create_service`, `try_run_as_service` |
+| `thryve::run::run_service` | Service mode: `create_service`, `try_run_as_service` |
 | `thryve::utils::cfg::Config` / `thryve::utils::cfg::ctx::Ctx` | Configuration and application context |
 | `thryve::utils::packets::task::Task` | Unit of work with priority and unique ID |
 | `thryve::utils::packets::task::{AdvTask, AdvTaskHandle}` | Typed task returning `Result<T, E>` (`AdvTask::new`, or `AdvTask::forward` to forward), and the handle its follow-ups are declared on (`then`, `then_with_priority`, `then_forward`, `fan_out`) and that cancels it (`cancel`) |
@@ -371,7 +371,7 @@ Everything usable from Rust is re-exported under `thryve::`:
 
 Names are checked when a task, plugin, observer or notification is created: they must not be empty or contain control characters, and each constructor returns a `NamingError` otherwise. Log-file names (in the config) may contain only ASCII letters and digits, are compared ignoring case, and can't be `Main`, `Error`, `Debug` or a Windows device name such as `CON`.
 
-`Config::load_config_from_file` never falls back to the defaults. A config file must set every key of every section, and unknown keys are rejected; an invalid file returns a `ConfigError` that lists every invalid value at once. Use `Config::load_def_config()` if the defaults are acceptable after an error.
+`Config::load_config_from_file` fills in the default for every key or section the file leaves out, and rejects unknown keys; an invalid file returns a `ConfigError` that lists every invalid value at once. It never falls back to the defaults after an error: use `Config::load_def_config()` if they're acceptable then.
 
 The engine loop itself and the built-in logger/topology observers are implementation details of internal crates (`thryve_core`, `thryve_observers`) and aren't part of this public surface.
 
@@ -379,7 +379,7 @@ The engine loop itself and the built-in logger/topology observers are implementa
 
 Configuration is loaded from a TOML file with `Config::load_config_from_file`, or the defaults are used with `Config::load_def_config()`.
 
-A config file must set every key shown below. A missing or unknown key is rejected with its line, and so are values that would break the engine: `idle_wait`, `shutdown_grace_period`, `worker_count`, `aging_interval`, and the three pipe capacities and per-turn limits must be at least 1, and `max_priority` must be 14 or lower. `root_dir` must be empty, or an absolute path to a folder that already exists; write a Windows path in single quotes, as in `root_dir = 'D:\ThryveData'`, since inside double quotes TOML reads each backslash as the start of an escape. All invalid values are reported in one error. Loading never falls back to the defaults on its own; that's the caller's choice.
+A config file sets only the keys it changes: any key or section it leaves out takes the default shown below. Unknown keys are rejected with their line, so a misspelled key never quietly becomes a default. Values that would break the engine are rejected too: `idle_wait`, `shutdown_grace_period`, `worker_count`, `aging_interval`, and the three pipe capacities and per-turn limits must be at least 1, and `max_priority` must be 14 or lower. `root_dir` must be empty, or an absolute path to a folder that already exists; write a Windows path in single quotes, as in `root_dir = 'D:\ThryveData'`, since inside double quotes TOML reads each backslash as the start of an escape. All invalid values are reported in one error. After an error, loading never falls back to the defaults on its own; that's the caller's choice.
 
 ### Default Configuration
 
@@ -543,7 +543,7 @@ fn main() {
 }
 ```
 
-### Full Sample — Windows Service Mode
+### Full Sample — Service Mode
 
 ```rust,no_run
 use std::sync::Arc;

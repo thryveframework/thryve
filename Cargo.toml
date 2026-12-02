@@ -21,10 +21,13 @@
     readme = "README.md"
 
 [workspace.dependencies]
+    # For windows services
     windows-services = "0.26.1"
+    # For unix services
+    signal-hook = "0.4.6"
     strum = { version = "0.28.0" , features = ["derive"] }
     strum_macros = "0.28.0"
-    chrono = "0.4.44"
+    jiff = "1.0.3"
     crossbeam = "0.8.4"
     crossbeam-skiplist = "0.1.3"
     ron = "0.12"

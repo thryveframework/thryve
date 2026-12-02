@@ -8,13 +8,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 mod tests_topology {
-    use chrono::{DateTime, Local};
     use crossbeam::channel::bounded;
+    use jiff::ZonedDateTime;
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
     use thryve_observers::topology_handler::*;
     use thryve_utils::bases::notif::Notif;
     use thryve_utils::cfg::config::Config;
@@ -43,7 +43,7 @@ mod tests_topology {
         std::fs::create_dir_all(&topology_dir).ok();
 
         let dir_data = thryve_utils::cfg::dir_data::DirData::new(exe_dir.clone(), HashMap::new());
-        let datetime: DateTime<Local> = SystemTime::now().into();
+        let datetime = ZonedDateTime::now();
         let mut meta_data = MetaData::new(datetime, dir_data);
         meta_data
             .dir_data

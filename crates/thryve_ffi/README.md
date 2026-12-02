@@ -146,7 +146,7 @@ Each opaque pointer type points to a struct the header only declares, so foreign
 | `ThryveConfig` | `*mut Config` | Configuration instance |
 | `ThryveCtx` | `*mut Ctx` | Context (engine) instance |
 | `ThryveRunHandle` | `*mut JoinHandle<()>` | Thread handle for interactive mode |
-| `ThryveService` | `*mut Thryve` | Windows service instance |
+| `ThryveService` | `*mut Thryve` | Service instance |
 | `ThryvePlugin` | `*mut Plugin` | Plugin instance |
 | `ThryveObserver` | `*mut Observer` | Observer instance |
 | `ThryvePacketHandle` | `*mut PacketHandle` | Packet handle for sending tasks/notifications |
@@ -633,10 +633,21 @@ The headers are generated in the build script's `OUT_DIR` and copied to `crates/
 |----------|----------------|--------------|
 | Windows, MSVC toolchain | `thryve_ffi.dll` | `thryve_ffi.dll.lib`, the DLL's import library |
 | Windows, GNU toolchain | `thryve_ffi.dll` | `libthryve_ffi.dll.a`, or the DLL itself with gcc |
+| Linux | `libthryve_ffi.so` | `libthryve_ffi.so` |
+| macOS | `libthryve_ffi.dylib` | `libthryve_ffi.dylib` |
 
-Thryve builds on Windows only, for now.
+The prebuilt downloads on the release page are for Windows and Linux (x86_64); on macOS, build the library as above. The Linux library needs glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8 and later.
 
-`thryve_ffi.lib` and `libthryve_ffi.a` are static libraries: they build the whole library into your program, and need Rust's system libraries to link, so link the shared library instead. The release downloads hold `include/`, `bin/` (with `thryve_ffi.dll`) and `lib/`, where the import library is renamed `thryve_ffi.lib`.
+`thryve_ffi.lib` and `libthryve_ffi.a` are static libraries: they build the whole library into your program, which then runs without the shared library. The shared library is simpler to link. The Windows download holds `include/`, `bin/` (with `thryve_ffi.dll`) and `lib/`, where the import library is renamed `thryve_ffi.lib` and the static library is `thryve_ffi_static.lib` (0.1.0's download has no static library). The Linux download holds `include/` and `lib/`, with `libthryve_ffi.so` and `libthryve_ffi.a`.
+
+To link the static library on Windows:
+- link it with MSVC: it comes from Rust's MSVC toolchain;
+- also link the Windows libraries that Rust's code calls: `kernel32`, `ntdll`, `userenv`, `ws2_32`, `dbghelp` and `synchronization` (for a library you build yourself, `cargo rustc -p thryve_ffi --lib -- --print native-static-libs` prints the list for your Rust);
+- build your program with the release C runtime (`/MD`), in debug builds too, because Rust's code uses it; otherwise MSVC links two runtimes and warns (LNK4098).
+
+On Linux, link `libthryve_ffi.a` together with the system libraries that Rust's code calls: `-lgcc_s -lutil -lrt -lpthread -lm -ldl -lc`.
+
+The [C++ guide](docs/cpp-dev-guide.md#linking-the-static-library) shows the CMake, `cl` and `g++` lines.
 
 ### The Committed Header
 
@@ -646,7 +657,7 @@ Thryve builds on Windows only, for now.
 
 The repository's [`examples/c_cpp`](../../examples/c_cpp) folder holds the build files for the C and C++ examples, which also show how to include the generated headers and link against the shared library. Both build against this repository's build of the library, or against a release download:
 
-- **`CMakeLists.txt`** — finds the library in the workspace's `target/` folder, or in a release download named with `-DTHRYVE_FFI_DIR`; links the DLL's import library (MSVC or GNU), and copies the DLL next to each example. From `examples/c_cpp`, after `cargo build -p thryve_ffi`:
+- **`CMakeLists.txt`** — finds the library in the workspace's `target/` folder, or in a release download named with `-DTHRYVE_FFI_DIR`; links the DLL's import library (MSVC or GNU), and copies the DLL next to each example; or, with `-DTHRYVE_FFI_STATIC=ON` (MSVC), builds the static library into each example. From `examples/c_cpp`, after `cargo build -p thryve_ffi`:
   ```bash
   cmake -S . -B build
   cmake --build build
@@ -668,7 +679,7 @@ The repository's [`examples/c_cpp`](../../examples/c_cpp) folder holds the build
 | Function | Description |
 |----------|-------------|
 | `thryve_config_default()` | Creates a default configuration instance. Returns `ThryveConfig` or NULL. |
-| `thryve_config_from_file(path)` | Creates a configuration from a TOML file. `path` is a null-terminated C string. Returns `ThryveConfig`, or NULL if the file can't be read, doesn't parse (every key is required, unknown keys are rejected) or has invalid values. There is no fallback to the defaults; call `thryve_config_default()` if you want them. |
+| `thryve_config_from_file(path)` | Creates a configuration from a TOML file. `path` is a null-terminated C string. A key or section the file leaves out takes its default. Returns `ThryveConfig`, or NULL if the file can't be read, doesn't parse (unknown keys are rejected) or has invalid values. After an error there is no fallback to the defaults; call `thryve_config_default()` if you want them. |
 | `thryve_config_free(config)` | Frees a configuration instance. Safe to call with NULL. |
 
 ### PacketHandle Wrappers
@@ -760,8 +771,8 @@ The repository's [`examples/c_cpp`](../../examples/c_cpp) folder holds the build
 
 | Function | Description |
 |----------|-------------|
-| `thryve_service_create(config)` | Creates a service instance bundled with its matching ctx (for Windows service mode). Returns `ThryveServiceCreateResult { service, ctx }` — both NULL on failure. |
-| `thryve_service_run(service, ctx)` | Runs the service (blocking until SCM sends Stop). **Takes ownership of both `service` and `ctx`.** Returns `ThryveStatus`: `Ok` once the service has stopped, `InvalidState` if the process wasn't started by the SCM, `OperationFail` if the engine couldn't start. |
+| `thryve_service_create(config)` | Creates a service instance bundled with its matching ctx (for service mode). Returns `ThryveServiceCreateResult { service, ctx }` — both NULL on failure. |
+| `thryve_service_run(service, ctx)` | Runs the service, blocking until it stops: on Windows when the SCM sends Stop, on Linux and macOS on SIGTERM. **Takes ownership of both `service` and `ctx`.** Returns `ThryveStatus`: `Ok` once the service has stopped, `InvalidState` if the process wasn't started by the SCM (Windows), `OperationFail` if the engine couldn't start. |
 | `thryve_service_free(service)` | Frees a service instance. Safe to call with NULL. Do not call on a `service` already consumed by `thryve_service_run`. |
 
 ### Plugin Wrappers

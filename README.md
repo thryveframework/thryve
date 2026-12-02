@@ -348,9 +348,9 @@ Service initialization and execution.
 
 | Component | Description |
 |-----------|-------------|
-| `run_service` | Runs Thryve as a Windows service: `create_service`, then `try_run_as_service` |
+| `run_service` | Runs Thryve as a service (under Windows's service manager, or systemd or launchd on Linux and macOS): `create_service`, then `try_run_as_service` |
 | `run_interactive` | Runs Thryve in the foreground: `summon_requirements`, then `run_interactive` |
-| `service::Thryve` | The Windows service itself, driven by the service manager's Stop, Pause and Resume |
+| `service::Thryve` | The service itself: on Windows, driven by the service manager's Stop, Pause and Resume; on Linux and macOS, stopped by SIGTERM |
 | `init` | Startup: the log folders (`init_directories`), the built-in observers, and the engine's thread |
 
 ### thryve
@@ -365,7 +365,7 @@ C and C++ bindings, built as a library with a generated header. See [`crates/thr
 
 Configuration is loaded from a TOML file with `Config::load_config_from_file`, or the defaults are used with `Config::load_def_config()`.
 
-A config file must set every key shown below. A missing or unknown key is rejected with its line, and so are values that would break the engine: `idle_wait`, `shutdown_grace_period`, `worker_count`, `aging_interval`, and the three pipe capacities and per-turn limits must be at least 1, and `max_priority` must be 14 or lower. `root_dir` must be empty, or an absolute path to a folder that already exists; write a Windows path in single quotes, as in `root_dir = 'D:\ThryveData'`, since inside double quotes TOML reads each backslash as the start of an escape. All invalid values are reported in one error. Loading never falls back to the defaults on its own; that's the caller's choice.
+A config file sets only the keys it changes: any key or section it leaves out takes the default shown below. Unknown keys are rejected with their line, so a misspelled key never quietly becomes a default. Values that would break the engine are rejected too: `idle_wait`, `shutdown_grace_period`, `worker_count`, `aging_interval`, and the three pipe capacities and per-turn limits must be at least 1, and `max_priority` must be 14 or lower. `root_dir` must be empty, or an absolute path to a folder that already exists; write a Windows path in single quotes, as in `root_dir = 'D:\ThryveData'`, since inside double quotes TOML reads each backslash as the start of an escape. All invalid values are reported in one error. After an error, loading never falls back to the defaults on its own; that's the caller's choice.
 
 ### Default Configuration
 
@@ -544,7 +544,7 @@ impl ObsLogic for MyObserver {
 
 ### Full Sample Service
 
-These restate the same `MyPlugin`/`MyObserver` shape from [Creating a Plugin](#creating-a-plugin) and [Creating an Observer](#creating-an-observer) so the sample is fully self-contained. Marked `no_run` since actually executing it attempts to install and run a real Windows service.
+These restate the same `MyPlugin`/`MyObserver` shape from [Creating a Plugin](#creating-a-plugin) and [Creating an Observer](#creating-an-observer) so the sample is fully self-contained. Marked `no_run` since running it starts a real service: on Windows, the service manager has to start it; on Linux and macOS, it runs until SIGTERM.
 
 ```rust,no_run
 use std::sync::Arc;
@@ -731,7 +731,7 @@ When enabled via the `visual_graph` configuration option, Thryve automatically t
    - **Nodes** represent call sites where tasks are created
    - **Edges** represent parent-child task relationships
    - **Edge weights** represent how many times a call path was taken
-4. **Visualization**: On shutdown, the graph is exported to `topology/topology_export.ron` in the root folder, and Topology (`Topology.exe`) is started with that file's path. Get `Topology.exe` from Thryve's [release page](https://github.com/thryveframework/thryve/releases/latest), on its own or next to the C library, and put it next to your program's `.exe`: Thryve looks for it there, never in the root folder, since whoever can write to the root could put their own program there.
+4. **Visualization**: On shutdown, the graph is exported to `topology/topology_export.ron` in the root folder, and Topology (`Topology.exe` on Windows, `Topology` on Linux and macOS) is started with that file's path. Get it from Thryve's [release page](https://github.com/thryveframework/thryve/releases/latest) (Windows and Linux), on its own or next to the C library, or from [Topology's own](https://github.com/thryveframework/thryve-topology/releases/latest) (macOS too), and put it next to your program: Thryve looks for it there, never in the root folder, since whoever can write to the root could put their own program there.
 
 ### When Graph Mode Fails
 
@@ -766,7 +766,7 @@ The graph visualization system consists of:
 
 ### Prerequisites
 
-- Windows (x86_64): Thryve builds on Windows only, for now.
+- Windows, Linux or macOS. The prebuilt downloads on the release page are for Windows and Linux (x86_64); the Linux one needs glibc 2.28 or newer (Ubuntu 20.04, Debian 10, RHEL 8 and later).
 - Rust: the latest stable release. Nothing older than 1.98 can build it: the code uses `Path::is_empty`, new in 1.98.
 - Cargo
 
@@ -789,12 +789,13 @@ Key dependencies:
 
 - `crossbeam` - Lock-free concurrent data structures
 - `crossbeam-skiplist` - Priority queue implementation, and the set of cancelled tasks
-- `chrono` - Date/time formatting
+- `jiff` - Local dates and times, for log lines and the log folder's name
 - `serde` - Configuration deserialization
 - `toml` - TOML parsing
 - `thiserror` - Error types
 - `petgraph` and `ron` - The task graph, and its export (graph mode)
-- `windows-services` - Running as a Windows service
+- `windows-services` - Running as a Windows service (Windows only)
+- `signal-hook` - Stopping the service on SIGTERM (Linux and macOS)
 
 ## Priority Queue Details
 
@@ -825,7 +826,7 @@ log/
 If a shutdown cuts work short, one line says how much:
 
 ```text
-thryve exited leaving 3 things not done: 1 lost tasks, 0 lost notifications, 1 lost task results, 1 still running
+thryve exited leaving 3 things not done: 1 lost task, 0 lost notifications, 1 lost task result, 1 still running
 ```
 
 It counts the tasks that never ran, the results that carried something (a message, a chained task to start, or an error nobody took, including one handed to a follow-up, a join or a fan-out group's followers that never ran, counted once however many followers shared it), the notifications that were never delivered, and the threads still running when the grace period ran out. A task that was cancelled isn't lost work, so it isn't counted; a cancel that arrives once the shutdown has started is dropped, though, so its task still counts. The line goes to `Error.log`, or to `Main.log` when the Windows service was stopped, since stopping mid-work is expected there. With debugging on, `Debug.log` lists what was lost. A shutdown that lost nothing writes no line.

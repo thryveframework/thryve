@@ -545,10 +545,9 @@ pub mod jobs {
 /// Public only because Thryve's other crates use it; it isn't part of the public API.
 #[doc(hidden)]
 pub mod log_format {
-    use chrono::{DateTime, Local};
+    use jiff::ZonedDateTime;
     use std::fs::File;
     use std::io::{self, Write};
-    use std::time::SystemTime;
 
     /// Formats one log line.
     ///
@@ -568,23 +567,22 @@ pub mod log_format {
     /// ```
     ///
     /// ```
-    /// use std::time::SystemTime;
+    /// use jiff::ZonedDateTime;
     /// use thryve_utils::extras::log_format::log_line;
     ///
-    /// let line = log_line(SystemTime::now(), "LOGGING", "Log", "first\nsecond\u{1b}[31m");
+    /// let line = log_line(ZonedDateTime::now(), "LOGGING", "Log", "first\nsecond\u{1b}[31m");
     /// assert!(line.ends_with("Message: first\\nsecond\\u{1b}[31m\n"));
     /// assert_eq!(line.lines().count(), 1);
     /// ```
     pub fn log_line(
-        timestamp: SystemTime,
+        timestamp: ZonedDateTime,
         source: &str,
         event_type: &str,
         message: &str,
     ) -> String {
-        let datetime: DateTime<Local> = timestamp.into();
         format!(
             "Log_Creation: {}, [ {} ], Event_Type: {}, Message: {}\n",
-            datetime.format("%Y-%m-%d %H:%M:%S"),
+            timestamp.strftime("%Y-%m-%d %H:%M:%S"),
             escape_control(source),
             escape_control(event_type),
             escape_control(message),
@@ -638,10 +636,10 @@ pub mod log_format {
 /// `init_panic_hook` replaces Rust's default panic hook with one that writes each panic, with
 /// its time and location, to `Error.log` and to stderr, and then ends the process with exit code 1.
 pub mod panic_hook {
+    use jiff::ZonedDateTime;
     use std::fs::OpenOptions;
     use std::io::Write;
     use std::panic;
-    use std::time::SystemTime;
 
     use super::log_format::{log_line, write_stderr};
     use crate::cfg::dir_data::DirData;
@@ -675,7 +673,7 @@ pub mod panic_hook {
 
             // One line in the logger's format, written to both Error.log and stderr.
             let line = log_line(
-                SystemTime::now(),
+                ZonedDateTime::now(),
                 "PANIC",
                 "Panic",
                 &format!("{message} at {location}"),
@@ -835,7 +833,7 @@ pub mod dir_paths {
                 let datetime = get_current_date_time();
                 let log_dir_path = current_root_dir
                     .join("log")
-                    .join(datetime.format("%Y_%m_%d_%H_%M").to_string());
+                    .join(datetime.strftime("%Y_%m_%d_%H_%M").to_string());
                 create_dir_all(&log_dir_path).map_err(|e| StartupError::LogDirCreation {
                     path: log_dir_path.clone(),
                     source: e,
@@ -892,11 +890,21 @@ pub mod dir_paths {
 
 /// Small helpers that don't fit anywhere else.
 pub mod misc {
-    use chrono::{DateTime, Local};
-    use std::time::SystemTime;
+    use jiff::ZonedDateTime;
 
     /// Returns the current local date and time.
-    pub fn get_current_date_time() -> DateTime<Local> {
-        SystemTime::now().into()
+    pub fn get_current_date_time() -> ZonedDateTime {
+        ZonedDateTime::now()
+    }
+
+    /// The form of `word` that goes after `count`: "task" after 1, "tasks" after 0 or 2.
+    ///
+    /// It only adds an "s", and a word that already ends in one stays as it is.
+    pub fn make_plural(count: usize, word: String) -> String {
+        if count != 1 && !word.ends_with("s") {
+            word + "s"
+        } else {
+            word
+        }
     }
 }

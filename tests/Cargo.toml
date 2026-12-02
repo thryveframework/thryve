@@ -18,15 +18,21 @@
     thryve_run = { path = "../crates/thryve_run" , version = "0.1.0" }
     thryve_ffi = { path = "../crates/thryve_ffi" , version = "0.1.0" }
 
-    windows-services.workspace = true
     strum.workspace = true
     strum_macros.workspace = true
-    chrono.workspace = true
+    jiff.workspace = true
     crossbeam.workspace = true
     crossbeam-skiplist.workspace = true
     ron.workspace = true
     petgraph.workspace = true
     serde.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+    windows-services.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+    # Sends the service its stop signal in the tests of the service on Linux and macOS.
+    signal-hook.workspace = true
 
 [dev-dependencies]
     # PNG is the only format the tests use; the other formats pull in crates that are no longer maintained.

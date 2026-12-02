@@ -21,7 +21,7 @@
 //! 1. Receives `TopologyModifier` notifications from the engine
 //! 2. Updates an internal `TaskTopology` graph with new nodes and edges
 //! 3. On cleanup, exports the graph to a RON file
-//! 4. Opens the export in Topology (`Topology.exe`)
+//! 4. Opens the export in Topology (`Topology.exe` on Windows, `Topology` on Linux and macOS)
 //!
 //! # Failures
 //!
@@ -60,9 +60,9 @@ use std::{
         Arc, RwLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::SystemTime,
 };
 
+use jiff::ZonedDateTime;
 use ron::ser::PrettyConfig;
 
 use thryve_utils::extras::{
@@ -478,7 +478,7 @@ impl TopologyHandlerObserver {
     /// The handler writes directly instead of sending the line to the logger: most of its
     /// reports happen during shutdown, when the engine no longer reads its channels.
     fn report(&self, message: &str) {
-        let line = log_line(SystemTime::now(), "TOPOLOGY", "Error", message);
+        let line = log_line(ZonedDateTime::now(), "TOPOLOGY", "Error", message);
 
         match &self.error_log {
             Some(error_log) => write_line(error_log, &line),
@@ -490,13 +490,14 @@ impl TopologyHandlerObserver {
 impl TopologyHandlerObserver {
     /// Opens the exported graph in Topology.
     ///
-    /// Spawns an external process (`Topology.exe`) that reads the exported RON file and
-    /// displays the topology graph. `Topology.exe` is looked for next to the program, never in
-    /// the root folder, and gets `export_file`'s path as its only argument.
+    /// Spawns an external process (`Topology.exe` on Windows, `Topology` on Linux and macOS) that
+    /// reads the exported RON file and displays the topology graph. Topology is looked for next
+    /// to the program, never in the root folder, and gets `export_file`'s path as its only
+    /// argument.
     ///
     /// Nothing here stops the shutdown: if Topology can't be started, or the program folder
-    /// can't be found, that's reported in `Error.log`; a missing `Topology.exe` is only
-    /// mentioned on stdout.
+    /// can't be found, that's reported in `Error.log`; a missing Topology is only mentioned on
+    /// stdout.
     ///
     /// # Arguments
     ///
@@ -508,7 +509,8 @@ impl TopologyHandlerObserver {
         // their own program there, and it would run under this program's account.
         match get_current_exec_dir() {
             Ok(current_execution_dir) => {
-                let command = current_execution_dir.join("Topology.exe");
+                let command =
+                    current_execution_dir.join(format!("Topology{}", std::env::consts::EXE_SUFFIX));
 
                 // Started only if it's there.
                 if PathBuf::from(&command).exists() {
@@ -520,14 +522,14 @@ impl TopologyHandlerObserver {
                         Ok(_) => {
                             let _ = writeln!(stdout, "Process spawned and detached!");
                         }
-                        Err(e) => self.report(&format!("could not start Topology.exe: {e}")),
+                        Err(e) => self.report(&format!("could not start Topology: {e}")),
                     }
                 } else {
                     let _ = writeln!(stdout, "Failed to spawn GUI: path - {}", command.display());
                 }
             }
             Err(e) => self.report(&format!(
-                "can't find the program's folder, so Topology.exe can't be started: {e}"
+                "can't find the program's folder, so Topology can't be started: {e}"
             )),
         };
     }

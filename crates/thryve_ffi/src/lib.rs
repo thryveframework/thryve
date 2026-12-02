@@ -753,6 +753,9 @@ pub extern "C" fn thryve_config_default() -> ThryveConfig {
 
 /// Creates a configuration instance from a TOML file.
 ///
+/// The file sets only what it changes: a key or section it leaves out takes its default, and an
+/// unknown key is refused, so a misspelled one doesn't quietly become a default.
+///
 /// # Arguments
 ///
 /// * `path` - The path to the TOML configuration file (null-terminated C string)
@@ -760,8 +763,8 @@ pub extern "C" fn thryve_config_default() -> ThryveConfig {
 /// # Returns
 ///
 /// An opaque pointer to the Config instance, or NULL if `path` is NULL or not valid UTF-8, or the
-/// file can't be read, doesn't parse, or has invalid values. There is no fallback to the
-/// defaults: call [`thryve_config_default`] if you want them instead.
+/// file can't be read, doesn't parse, or has invalid values. After an error there is no fallback
+/// to the defaults: call [`thryve_config_default`] if you want them instead.
 ///
 /// # Safety
 ///
@@ -1011,6 +1014,9 @@ pub extern "C" fn thryve_ctx_add_observer(
 
 /// Sets the logging file names for the context.
 ///
+/// These are the program's own log files. Thryve's `Main`, `Error` and `Debug` are always there;
+/// naming one of them here (in any letter case) makes the engine's start fail.
+///
 /// # Arguments
 ///
 /// * `ctx` - The opaque pointer to the Ctx instance
@@ -1035,7 +1041,7 @@ pub extern "C" fn thryve_ctx_add_observer(
 ///
 /// ```c
 /// ThryveCtx ctx = thryve_ctx_create(config);
-/// const char* log_files[] = {"ImgCompression", "Main"};
+/// const char* log_files[] = {"ImgCompression", "Upload"};
 /// thryve_ctx_set_logging_file_names(ctx, log_files, 2);
 /// thryve_ctx_free(ctx);
 /// ```
@@ -1420,8 +1426,9 @@ pub struct ThryveServiceCreateResult {
 
 /// Creates a service instance from a configuration, together with its Ctx.
 ///
-/// This function constructs a Thryve service ready for execution as a Windows service,
-/// along with the Ctx that must be passed to [`thryve_service_run`] alongside it.
+/// This function constructs a Thryve service ready for execution as a service (under Windows's
+/// service manager, or systemd or launchd on Linux and macOS), along with the Ctx that must be
+/// passed to [`thryve_service_run`] alongside it.
 ///
 /// # Arguments
 ///
@@ -1473,8 +1480,10 @@ pub extern "C" fn thryve_service_create(config: ThryveConfig) -> ThryveServiceCr
 
 /// Runs the service with the given context.
 ///
-/// This function starts the service and blocks until the service is stopped. It consumes both
-/// `service` and `ctx`, so don't free them afterwards.
+/// This function starts the service and blocks until the service is stopped: on Windows by the
+/// service manager's Stop, on Linux and macOS by SIGTERM, or anywhere by a `Fin` that ends the
+/// engine (on Windows, the service then still waits for Stop). It consumes both `service` and
+/// `ctx`, so don't free them afterwards.
 ///
 /// # Arguments
 ///
@@ -1486,8 +1495,9 @@ pub extern "C" fn thryve_service_create(config: ThryveConfig) -> ThryveServiceCr
 /// * `ThryveStatus::Ok` if the service ran and has stopped
 /// * `ThryveStatus::NullArg` if either pointer is NULL
 /// * `ThryveStatus::InvalidState` if the process wasn't started by the Windows service manager
+///   (Windows only)
 /// * `ThryveStatus::OperationFail` if the engine couldn't start (for example, a log folder or a
-///   thread couldn't be created)
+///   thread couldn't be created, or on Linux and macOS, SIGTERM couldn't be registered)
 ///
 /// A failed start stops every thread it started, and writes its error to `Error.log` once the log
 /// folder exists.

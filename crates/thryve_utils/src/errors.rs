@@ -193,6 +193,15 @@ pub enum StartupError {
     /// happen.
     #[error("failed to fetch a directory path")]
     DirFetch,
+
+    /// On Linux and macOS, the service couldn't register for SIGTERM, the signal that stops it.
+    ///
+    /// It's registered before anything is set up, so there's nothing to stop again.
+    #[error("failed to register the stop signal")]
+    StopSignalRegistration {
+        /// The error from registering it.
+        source: io::Error,
+    },
 }
 
 /// Why a name was rejected.

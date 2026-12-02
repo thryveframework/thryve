@@ -15,10 +15,10 @@
 [package.metadata.release]
     verify = false
 
-# Thryve builds on Windows only, for now, so docs.rs documents it for Windows.
+# docs.rs documents it for each platform it builds on: the service's fields differ between them.
 [package.metadata.docs.rs]
     default-target = "x86_64-pc-windows-msvc"
-    targets = ["x86_64-pc-windows-msvc"]
+    targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
 
 [dependencies]
     thryve_utils = { path = "../thryve_utils" , version = "0.1.0" }

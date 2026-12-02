@@ -10,10 +10,10 @@
     description = "Runtime logic for the Thryve runtime. Handles interactive and service logic and initialization."   # per-crate, not shared
     keywords = ["initialization", "interactive", "service", "internal"]
 
-# Thryve builds on Windows only, for now, so docs.rs documents it for Windows.
+# docs.rs documents it for each platform it builds on: the service's fields differ between them.
 [package.metadata.docs.rs]
     default-target = "x86_64-pc-windows-msvc"
-    targets = ["x86_64-pc-windows-msvc"]
+    targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
 
 [dependencies]
     thryve_core = { path = "../thryve_core" , version = "0.1.0"}
@@ -21,7 +21,10 @@
     thryve_observers = { path = "../thryve_observers" , version = "0.1.0"}
 
     # External Dependencies.
-    windows ={ version = "0.62.2", features = ["Win32_System_Services", "Win32_Foundation"] }
-    windows-services.workspace = true
     crossbeam.workspace = true
-    chrono.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+    windows-services.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+    signal-hook.workspace = true

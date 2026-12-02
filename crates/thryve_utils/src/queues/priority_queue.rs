@@ -62,21 +62,21 @@ use crate::traits::queue::Queue;
 pub type PQChild<T> =
     QueueBase<SkipMap<Priority, AtomicCell<Option<Box<EnqueuedTask>>>>, T, TaskConfig>;
 
-/// The lowest base priority that counts as realtime: 80% of `max_priority`, rounded down.
+/// The lowest base priority that counts as realtime: 80% of `max_priority`, rounded up.
 ///
 /// Realtime tasks always come before the others, and ageing never makes a task realtime (see
-/// [`Priority`]'s ordering). With a `max_priority` of 0 or 1 the threshold is 0, so every level is
-/// realtime.
+/// [`Priority`]'s ordering). With the default `max_priority` of 4, only priority 4 is realtime.
+/// With a `max_priority` of 0 the threshold is 0, so the only level is realtime.
 pub(crate) fn realtime_threshold(max_priority: u8) -> u8 {
-    (max_priority as f32 * 0.8) as u8
+    (max_priority as f32 * 0.8).ceil() as u8
 }
 
 /// The highest priority a follow-up can inherit: the level just below realtime.
 ///
 /// A follow-up that inherits its dependency's priority must not become realtime that way: a
 /// realtime chain would keep every other task waiting, because ageing never lifts a task past
-/// realtime ones. `None` when every level is realtime (a `max_priority` of 0 or 1), so there's
-/// nothing below realtime to cap to.
+/// realtime ones. `None` when every level is realtime (a `max_priority` of 0), so there's nothing
+/// below realtime to cap to.
 pub(crate) fn inherited_priority_cap(max_priority: u8) -> Option<u8> {
     realtime_threshold(max_priority).checked_sub(1)
 }

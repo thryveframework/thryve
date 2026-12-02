@@ -103,16 +103,8 @@ fn main() {
     let wrapper_path = std::path::Path::new(&out_dir).join("thryve_ffi.h");
     std::fs::write(&wrapper_path, wrapper_header).expect("Failed to write wrapper header");
 
-    // Also copy the headers to the OUT_DIR root for easier access
-    let out_dir_path = std::path::Path::new(&out_dir);
-    if let Some(file_name) = header_path.file_name() {
-        let dest = out_dir_path.join(file_name);
-        std::fs::copy(&header_path, &dest).ok();
-    }
-    if let Some(file_name) = wrapper_path.file_name() {
-        let dest = out_dir_path.join(file_name);
-        std::fs::copy(&wrapper_path, &dest).ok();
-    }
+    // Both headers are already at OUT_DIR's root. Copying a file onto itself would empty it on
+    // Linux and macOS, so they're only copied to the stable folder below.
 
     // Copy headers to a stable output directory (thryve_ffi/out/) for IDE support
     // This allows VS Code's C/C++ extension to find the headers without glob patterns

@@ -25,7 +25,7 @@ Python reaches the C library through [`thryve.py`](../../../examples/python/thry
 
 ## Prerequisites
 
-- **Windows (x86_64)**: Thryve builds on Windows only, for now
+- **Windows, Linux or macOS**: the release page's downloads are for Windows and Linux (x86_64); on macOS, build the C library from source
 - **64-bit Python 3.8 or later**: the C library is 64-bit, so a 32-bit Python can't load it
 - **Thryve's C library**: from the release page, or built from source with the Rust toolchain
 
@@ -39,8 +39,9 @@ There's nothing to install with pip: `thryve.py` needs only Python's standard li
 
 **Option 1: a release.** Download it from Thryve's [release page](https://github.com/thryveframework/thryve/releases/latest), as .zip or .tar.gz:
 
-- `thryve_ffi-<version>-windows-x86_64` has the C library. Python needs only `bin/thryve_ffi.dll`; the headers and the import library are for C and C++.
-- `thryve-<version>-windows-x86_64` also has `Topology.exe`, which shows the task graph in graph mode.
+- `thryve_ffi-<version>-windows-x86_64` has the C library. Python needs only `bin/thryve_ffi.dll`; the headers and the libraries in `lib/` are for C and C++.
+- `thryve_ffi-<version>-linux-x86_64` is the same for Linux. Python needs only `lib/libthryve_ffi.so`, which needs glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8 and later.
+- `thryve-<version>-<platform>` also has Topology (`Topology.exe` on Windows), which shows the task graph in graph mode.
 
 **Option 2: building from source.**
 
@@ -50,6 +51,8 @@ cd thryve
 cargo build --package thryve_ffi            # target/debug/thryve_ffi.dll
 cargo build --package thryve_ffi --release  # target/release/thryve_ffi.dll
 ```
+
+On Linux the library is `libthryve_ffi.so`, and on macOS `libthryve_ffi.dylib`; `thryve.py` looks for the right one.
 
 ### thryve.py
 
@@ -110,12 +113,12 @@ config = thryve.config_from_file(HERE / "thryve.toml", root_dir=HERE / "out")
 With `root_dir`, it:
 
 - creates the folder if it isn't there;
-- writes a copy of the file into it, with `root_dir` set;
+- writes a copy of the file into it, with `root_dir` set: the file's `root_dir` line is replaced, or one is added;
 - loads that copy.
 
 Without `root_dir`, it loads the file as it is. Use a full path, like `HERE / "out"` above. A relative one is read from the working folder, so it changes with where the program is run from.
 
-The file must set every key. Start from the [default configuration](../../../README.md#default-configuration) in Thryve's README, which also says what each key does. Keep its `root_dir` line: `config_from_file` fills it in, and raises `thryve.Error` for a file without one. `thryve.lib.thryve_config_default()` gives the defaults without a file, but with no root folder.
+The file sets only the keys it changes; every key it leaves out takes its default. The [default configuration](../../../README.md#default-configuration) in Thryve's README shows every key and says what it does. `thryve.lib.thryve_config_default()` gives the defaults without a file, but with no root folder.
 
 Each run writes its logs into `<root folder>\log\<year>_<month>_<day>_<hour>_<minute>\`:
 
@@ -566,7 +569,7 @@ After a call through `thryve.lib` fails, `thryve.last_error()` says why. Read it
 | Forward: a job sends another task, and its followers get that task's result | `thryve_adv_task_create_forward`, `thryve_adv_handle_then_forward`, `thryve_outcome_forward` |
 | Cut work into chunks of your own | `thryve_packet_handle_send_split_tasks` |
 | Run a plain task after another | `thryve_task_result_new_with_chain` |
-| Run as a Windows service | `thryve_service_create`, `thryve_service_run` |
+| Run as a service | `thryve_service_create`, `thryve_service_run` |
 
 Cancelling takes only a handle, so it's one call:
 
@@ -581,7 +584,7 @@ The rest take a job, which has to reach Thryve as a C callback:
 
 - **A priority of its own:** copy `then`, `join` or `fanout_then` from `thryve.py`, and call the `_with_priority` function in its place, with the priority after the name.
 - **Forwarding:** the job has to return `thryve_outcome_forward`, and `thryve.py`'s jobs don't.
-- **A Windows service:** running Thryve as one from Python hasn't been tried.
+- **A service:** running Thryve as one from Python hasn't been tried.
 
 ---
 
@@ -613,13 +616,13 @@ While `run_interactive` waits, Python's main thread is inside the C library, and
 
 ### The logs are in Python's folder
 
-Thryve has no root folder, so it uses the program's folder, which for Python is `python.exe`'s. Give it one with `config_from_file(..., root_dir=...)`, as in [Configuration and the Root Folder](#configuration-and-the-root-folder).
+Thryve has no root folder, so it uses the program's folder, which for Python is the interpreter's (`python.exe`'s on Windows; in a virtual environment, the folder of the Python it was made from). On Linux and macOS that folder, such as `/usr/bin`, usually isn't writable, so the start fails when Thryve can't create its log folder. Give it one with `config_from_file(..., root_dir=...)`, as in [Configuration and the Root Folder](#configuration-and-the-root-folder).
 
 ### Topology doesn't open in graph mode
 
-Thryve looks for `Topology.exe` next to the program, which for Python means next to `python.exe`, and says on the console when it isn't there. Either:
+Thryve looks for Topology (`Topology.exe` on Windows, `Topology` on Linux and macOS) next to the program that runs your script, which for Python is the Python interpreter (`python.exe` on Windows). In a virtual environment, that's the Python the environment was made from, not the environment's own `python`. When Topology isn't there, Thryve prints the path it looked for (`Failed to spawn GUI: path - ...`). Either:
 
-- put `Topology.exe` there;
+- put Topology there;
 - or open the graph yourself, once the run is over:
 
   ```bash

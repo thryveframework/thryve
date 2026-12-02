@@ -434,7 +434,8 @@ mod the_typed_side {
 
     #[test]
     fn a_follower_inherits_load_img_s_priority_capped_below_realtime_unless_given_one() {
-        // With a `max_priority` of 4, realtime starts at 3, so an inherited 4 is capped at 2.
+        // With a `max_priority` of 4, only 4 is realtime (80% of 4 is 3.2), so an inherited 4 is
+        // capped at 3.
         let (handle, mailbox, _status) = handle_mailbox_and_status();
         let load = handle.send_adv_task(load_img(4)).unwrap();
         let _load = mailbox.try_recv().unwrap();
@@ -454,7 +455,7 @@ mod the_typed_side {
         // Any input will do: only the priority is checked, and neither runs.
         let thumbnail = thumbnail.with_input(SealedHandoff::Cancelled, 4);
         let compress = compress.with_input(SealedHandoff::Cancelled, 4);
-        assert_eq!(thumbnail.base_priority, 2, "capped just below realtime");
+        assert_eq!(thumbnail.base_priority, 3, "capped just below realtime");
         assert_eq!(
             compress.base_priority, 4,
             "a given priority is kept, even realtime"

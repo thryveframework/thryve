@@ -537,8 +537,8 @@ mod tests_observer {
 }
 
 mod tests_notif {
+    use jiff::ZonedDateTime;
     use std::path::PathBuf;
-    use std::time::SystemTime;
     use thryve_utils::errors::{NameInputType, NamingError};
 
     use thryve_utils::bases::notif::*;
@@ -607,13 +607,18 @@ mod tests_notif {
         let notif_core = Box::new(TestNotifLogic {
             _data: "test".to_string(),
         });
-        let before = SystemTime::now();
+        let before = ZonedDateTime::now();
 
         // Act
         let notif = Notif::new("TestType", "TestReceiver", notif_core).unwrap();
 
-        // Assert - timestamp should be >= before (no time travel)
-        assert!(notif.timestamp >= before || notif.timestamp.duration_since(before).is_err());
+        // Assert - the notification's time is when it was made: within a few seconds of `before`,
+        // either way, since the system clock can be adjusted between the two readings
+        let gap = notif.timestamp.duration_since(&before).as_secs_f64().abs();
+        assert!(
+            gap < 5.0,
+            "the notification's time is {gap} s away from when it was made"
+        );
     }
 
     #[test]

@@ -20,12 +20,14 @@
 //! [`Config::load_config_from_file`], or default values can be used via
 //! [`Config::load_def_config`].
 //!
-//! Loading a file never falls back to the defaults. A file must set every key of every section;
-//! a missing key, an unknown or misspelled key, or a value of the wrong type is a parse error with
-//! its line and column. After parsing, every value is checked, and a file with invalid values is
-//! rejected with an error that lists all of them. Whether to use the defaults instead is the
-//! caller's choice. The `Default` values documented on each field are what
-//! [`Config::load_def_config`] uses.
+//! A file sets only what it changes: a key it leaves out, or a whole section, takes the `Default`
+//! value documented on its field, the same one [`Config::load_def_config`] uses. An unknown or
+//! misspelled key, or a value of the wrong type, is a parse error with its line and column, so a
+//! typo never quietly turns into a default. After parsing, every value is checked, and a file with
+//! invalid values is rejected with an error that lists all of them. After an error, loading never
+//! falls back to the defaults: whether to use them instead is the caller's choice.
+//!
+//! The defaults, written out as a file:
 //!
 //! ```toml
 //! [init]
@@ -119,7 +121,7 @@ use crate::errors::{ConfigError, ConfigViolations, RuleError, ThryveError};
 /// let default_config = Config::load_def_config();
 /// ```
 #[derive(Debug, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct Config {
     /// Where Thryve keeps its files.
     pub init: InitConfig,
@@ -176,11 +178,13 @@ impl Config {
 
     /// Loads configuration from a TOML file.
     ///
-    /// Reads and parses the file, then checks every value. It never falls back to the defaults:
-    /// if the caller wants them after an error, it asks for them with [`Config::load_def_config`].
+    /// Reads and parses the file, then checks every value. After an error it never falls back to
+    /// the defaults: if the caller wants them, it asks for them with [`Config::load_def_config`].
     ///
-    /// The file must set every key of every section. The checks reject values that would break
-    /// the engine, and all failing values are reported together:
+    /// The file sets only what it changes: a key it leaves out, or a whole section, takes its
+    /// default. An unknown key is refused, so a misspelled one doesn't quietly become a default.
+    /// The checks reject values that would break the engine, and all failing values are reported
+    /// together:
     ///
     /// - `engine.idle_wait`, `engine.shutdown_grace_period`, `threads.worker_count`,
     ///   `tasks.aging_interval`, and the three `pipes` capacities and per-turn limits must be at
@@ -200,9 +204,8 @@ impl Config {
     ///
     /// Returns [`ThryveError::Config`] with:
     /// - [`ConfigError::FileRead`] if the file can't be read;
-    /// - [`ConfigError::FileParse`] if it isn't valid TOML, or a key is missing, unknown or of the
-    ///   wrong type. TOML stops at the first such problem, and its message gives the line and
-    ///   column;
+    /// - [`ConfigError::FileParse`] if it isn't valid TOML, or a key is unknown or of the wrong
+    ///   type. TOML stops at the first such problem, and its message gives the line and column;
     /// - [`ConfigError::ConfigViolation`] if it parses but has invalid values. The message lists
     ///   every one of them.
     ///
@@ -215,7 +218,7 @@ impl Config {
     /// # Ok::<(), thryve_utils::errors::ThryveError>(())
     /// ```
     pub fn load_config_from_file(path: impl AsRef<Path>) -> Result<Config, ThryveError> {
-        // Reading and parsing: a missing, unknown or mistyped key fails here.
+        // Reading and parsing: an unknown or mistyped key fails here; a missing one takes its default.
         let path: PathBuf = path.as_ref().to_path_buf();
         let config = read_config_file(path.clone())?;
 
@@ -361,7 +364,7 @@ impl Config {
 ///
 /// - `root_dir`: The root folder, or empty for the program's own folder
 #[derive(Debug, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct InitConfig {
     /// The root folder: empty for the program's own folder, or an absolute path to a folder
     /// that already exists. A relative path is refused when the config is loaded: it would
@@ -387,20 +390,26 @@ impl Default for InitConfig {
 ///
 /// Controls whether the service can be stopped or paused during runtime.
 /// These settings determine which commands the service control manager
-/// can issue to the running service.
+/// can issue to the running service. On Linux and macOS neither has an
+/// effect: there's no pause command, and the service manager stops the
+/// program with a signal whatever `can_stop` says, so Thryve always stops
+/// gracefully there.
 ///
 /// # Fields
 ///
 /// - `can_stop`: Whether the service accepts stop commands
 /// - `can_pause`: Whether the service accepts pause/resume commands
 #[derive(Debug, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct ServiceConfig {
-    /// Whether the service accepts stop commands.
+    /// Whether the service accepts stop commands. It has no effect on Linux and macOS, where the
+    /// service manager stops the program with a signal whatever it says; Thryve then always stops
+    /// gracefully.
     ///
     /// Default: `true`
     pub can_stop: bool,
-    /// Whether the service accepts pause/resume commands.
+    /// Whether the service accepts pause/resume commands. It has no effect on Linux and macOS,
+    /// which have no pause command.
     ///
     /// Default: `true`
     pub can_pause: bool,
@@ -428,7 +437,7 @@ impl Default for ServiceConfig {
 /// - `idle_wait`: Milliseconds an idle engine waits for something to arrive
 /// - `shutdown_grace_period`: Seconds the shutdown waits for running tasks
 #[derive(Debug, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct EngineConfig {
     /// Milliseconds an idle engine waits for something to arrive.
     ///
@@ -485,7 +494,7 @@ impl Default for EngineConfig {
 ///
 /// - `worker_count`: Number of worker threads in the pool
 #[derive(Debug, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct ThreadConfig {
     /// Number of worker threads for task execution.
     ///
@@ -520,7 +529,7 @@ impl Default for ThreadConfig {
 /// - `res_pipe_capacity`: Buffer size for result channel
 /// - `res_processed_per_turn`: Most results the engine takes per turn
 #[derive(Debug, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct PipeConfig {
     /// Buffer size for the task channel.
     ///
@@ -585,7 +594,7 @@ impl Default for PipeConfig {
 /// - `max_priority`: Highest valid priority level (0-14)
 /// - `aging_interval`: Seconds before priority boost is applied
 #[derive(Debug, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct TaskConfig {
     /// Maximum valid task priority level.
     ///
@@ -626,7 +635,7 @@ impl Default for TaskConfig {
 /// - `is_debugging`: Whether debugging mode is enabled
 /// - `wait_before_execution`: Seconds to wait before starting execution
 #[derive(Debug, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct DebugConfig {
     /// Whether debugging mode is enabled.
     ///

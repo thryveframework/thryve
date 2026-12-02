@@ -253,7 +253,7 @@ mod tests_seg_queue {
 mod tests_priority_queue {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use crossbeam::channel::bounded;
     use thryve_utils::bases::notif::Notif;
@@ -523,5 +523,65 @@ mod tests_priority_queue {
 
         // Act & Assert - higher priority (higher number) should come first (Less in ordering)
         assert!(priority_high.cmp(&priority_low) == std::cmp::Ordering::Less);
+    }
+
+    /// A realtime task goes before any other, however long the other has waited: ageing lifts a
+    /// waiting task's priority, but never makes it realtime. Realtime starts at 80% of
+    /// `max_priority`, rounded up, so a task just below it can be overtaken.
+    #[test]
+    fn a_realtime_task_goes_first_however_long_the_others_have_waited() {
+        // With a `max_priority` of 4, only 4 is realtime (80% of 4 is 3.2). Ageing adds 1 every 3
+        // seconds.
+        let task_config = Arc::new(TaskConfig {
+            max_priority: 4,
+            aging_interval: 3,
+        });
+
+        // Cleanup, at priority 0, has waited a minute, so ageing has lifted it to the top.
+        let a_minute_ago = Instant::now()
+            .checked_sub(Duration::from_secs(60))
+            .expect("the machine has been up for more than a minute");
+        let cleanup = Priority {
+            task_config: task_config.clone(),
+            base_priority: 0,
+            enq_at: a_minute_ago,
+            task_id: 1,
+        };
+        assert_eq!(cleanup.effective_priority(), 4);
+
+        // Upload, just sent.
+        let upload_at = |priority: u8| Priority {
+            task_config: task_config.clone(),
+            base_priority: priority,
+            enq_at: Instant::now(),
+            task_id: 2,
+        };
+
+        // At 4, Upload still goes first. Only realtime puts it there: they're level, and Cleanup
+        // has waited longer.
+        let upload = upload_at(4);
+        assert_eq!(
+            upload.cmp(&cleanup),
+            std::cmp::Ordering::Less,
+            "Upload at 4 goes first"
+        );
+        assert_eq!(
+            cleanup.cmp(&upload),
+            std::cmp::Ordering::Greater,
+            "Upload at 4 goes first"
+        );
+
+        // At 3, Upload is below realtime, so Cleanup's 4 goes first.
+        let upload = upload_at(3);
+        assert_eq!(
+            upload.cmp(&cleanup),
+            std::cmp::Ordering::Greater,
+            "Cleanup goes before Upload at 3"
+        );
+        assert_eq!(
+            cleanup.cmp(&upload),
+            std::cmp::Ordering::Less,
+            "Cleanup goes before Upload at 3"
+        );
     }
 }

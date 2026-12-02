@@ -401,7 +401,7 @@ mod engine {
         let errors = read_log(&dir, "Error.log");
         assert!(errors.contains(HASH_ERROR_TEXT), "{errors}");
         // It was handled while the engine ran, so it isn't lost work.
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -418,7 +418,7 @@ mod engine {
         for file in ["Main.log", "Error.log"] {
             let log = read_log(&dir, file);
             assert!(!log.contains("Answer"), "{file}:\n{log}");
-            assert!(!log.contains("things not done"), "{file}:\n{log}");
+            assert!(!log.contains("thryve exited leaving"), "{file}:\n{log}");
         }
     }
 
@@ -641,7 +641,7 @@ mod then {
         // The follow-up handled it, so the engine didn't write it, and nothing was lost.
         let errors = read_log(&dir, "Error.log");
         assert!(!errors.contains(HASH_ERROR_TEXT), "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -821,7 +821,7 @@ mod late_then_and_release {
         // Kept for the follow-up, not logged when it arrived, and not lost either.
         let errors = read_log(&dir, "Error.log");
         assert!(!errors.contains(HASH_ERROR_TEXT), "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -849,7 +849,7 @@ mod late_then_and_release {
 
         let errors = read_log(&dir, "Error.log");
         assert_eq!(errors.matches(HASH_ERROR_TEXT).count(), 1, "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -870,7 +870,7 @@ mod late_then_and_release {
 
         let errors = read_log(&dir, "Error.log");
         assert_eq!(errors.matches(HASH_ERROR_TEXT).count(), 1, "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -963,7 +963,7 @@ mod late_then_and_release {
         );
         for file in ["Main.log", "Error.log"] {
             let log = read_log(&dir, file);
-            assert!(!log.contains("things not done"), "{file}:\n{log}");
+            assert!(!log.contains("thryve exited leaving"), "{file}:\n{log}");
         }
     }
 }
@@ -1162,7 +1162,7 @@ mod forwarding {
 
         let errors = read_log(&dir, "Error.log");
         assert_eq!(errors.matches(HASH_ERROR_TEXT).count(), 1, "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -1196,7 +1196,7 @@ mod forwarding {
 
         let errors = read_log(&dir, "Error.log");
         assert_eq!(errors.matches(HASH_ERROR_TEXT).count(), 1, "{errors}");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
     }
 
     #[test]
@@ -1348,7 +1348,7 @@ mod forwarding {
         );
         for file in ["Main.log", "Error.log"] {
             let log = read_log(&dir, file);
-            assert!(!log.contains("things not done"), "{file}:\n{log}");
+            assert!(!log.contains("thryve exited leaving"), "{file}:\n{log}");
             assert!(!log.contains("downcast"), "{file}:\n{log}");
         }
     }
@@ -1362,24 +1362,29 @@ mod priority {
 
     #[test]
     fn an_inherited_realtime_priority_is_capped_just_below_realtime() {
-        // With a `max_priority` of 4, realtime starts at 3, so the cap is 2.
-        for realtime in [3, 4] {
-            let (follow_up, sealed) = follow_up_of(realtime, None);
-            assert_eq!(
-                follow_up.base_priority, realtime,
-                "it's sent with the inherited priority"
-            );
+        // With a `max_priority` of 4, only 4 is realtime (80% of 4 is 3.2), so the cap is 3.
+        let (follow_up, sealed) = follow_up_of(4, None);
+        assert_eq!(
+            follow_up.base_priority, 4,
+            "it's sent with the inherited priority"
+        );
 
-            let ready = follow_up.with_input(sealed, 4);
-            assert_eq!(ready.base_priority, 2);
-            assert_eq!(ready.waiting_on_id(), None, "with its input, it can run");
-        }
+        let ready = follow_up.with_input(sealed, 4);
+        assert_eq!(ready.base_priority, 3);
+        assert_eq!(ready.waiting_on_id(), None, "with its input, it can run");
+
+        // With a `max_priority` of 1, only 1 is realtime (80% of 1 is 0.8), so the cap is 0.
+        let (follow_up, sealed) = follow_up_of(1, None);
+        assert_eq!(follow_up.with_input(sealed, 1).base_priority, 0);
     }
 
     #[test]
     fn an_inherited_priority_below_realtime_is_kept() {
-        let (follow_up, sealed) = follow_up_of(1, None);
-        assert_eq!(follow_up.with_input(sealed, 4).base_priority, 1);
+        // With a `max_priority` of 4, 3 is the highest level below realtime.
+        for below in [1, 3] {
+            let (follow_up, sealed) = follow_up_of(below, None);
+            assert_eq!(follow_up.with_input(sealed, 4).base_priority, below);
+        }
     }
 
     #[test]
@@ -1408,14 +1413,14 @@ mod priority {
 
         let (_, mut result) = first.process().unwrap();
         let ready = follow_up.with_input(result.take_handoff().unwrap(), 4);
-        assert_eq!(ready.base_priority, 2, "capped just below realtime");
+        assert_eq!(ready.base_priority, 3, "capped just below realtime");
     }
 
     #[test]
     fn when_every_level_is_realtime_an_inherited_priority_is_kept() {
-        // With a `max_priority` of 1, realtime starts at 0: there's no level below it to cap to.
-        let (follow_up, sealed) = follow_up_of(1, None);
-        assert_eq!(follow_up.with_input(sealed, 1).base_priority, 1);
+        // With a `max_priority` of 0, realtime starts at 0: there's no level below it to cap to.
+        let (follow_up, sealed) = follow_up_of(0, None);
+        assert_eq!(follow_up.with_input(sealed, 0).base_priority, 0);
     }
 }
 

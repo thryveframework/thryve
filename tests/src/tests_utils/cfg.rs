@@ -360,7 +360,7 @@ mod tests_meta_data {
         let meta_data = MetaData::default();
 
         // Assert
-        assert!(meta_data.datetime <= chrono::Local::now());
+        assert!(meta_data.datetime <= jiff::ZonedDateTime::now());
         assert!(meta_data.dir_data.exe_dir.as_os_str().is_empty());
         assert!(meta_data.dir_data.dir_paths.is_empty());
     }
@@ -368,11 +368,11 @@ mod tests_meta_data {
     #[test]
     fn test_meta_data_new() {
         // Arrange
-        let datetime = chrono::Local::now();
+        let datetime = jiff::ZonedDateTime::now();
         let dir_data = DirData::default();
 
         // Act
-        let meta_data = MetaData::new(datetime, dir_data.clone());
+        let meta_data = MetaData::new(datetime.clone(), dir_data.clone());
 
         // Assert
         assert_eq!(meta_data.datetime, datetime);
@@ -382,7 +382,7 @@ mod tests_meta_data {
     #[test]
     fn test_meta_data_clone() {
         // Arrange
-        let datetime = chrono::Local::now();
+        let datetime = jiff::ZonedDateTime::now();
         let dir_data = DirData::default();
         let meta_data1 = MetaData::new(datetime, dir_data);
 
@@ -397,7 +397,7 @@ mod tests_meta_data {
     #[test]
     fn test_meta_data_with_custom_dir_data() {
         // Arrange
-        let datetime = chrono::Local::now();
+        let datetime = jiff::ZonedDateTime::now();
         let exe_dir = std::path::PathBuf::from("/custom/exe");
         let log_dir = std::path::PathBuf::from("/custom/logs");
         let mut dir_data = DirData::new(exe_dir.clone(), std::collections::HashMap::new());
@@ -414,13 +414,13 @@ mod tests_meta_data {
     #[test]
     fn test_meta_data_datetime_is_current() {
         // Arrange
-        let before = chrono::Local::now();
+        let before = jiff::ZonedDateTime::now();
 
         // Act
         let meta_data = MetaData::default();
 
         // Assert
-        let after = chrono::Local::now();
+        let after = jiff::ZonedDateTime::now();
         assert!(meta_data.datetime >= before);
         assert!(meta_data.datetime <= after);
     }
@@ -1038,8 +1038,8 @@ mod tests_cfg {
     }
 
     #[test]
-    fn test_load_config_from_file_missing_section_returns_parse_error() {
-        // Arrange - create a temp file with only one section
+    fn test_load_config_from_file_fills_left_out_keys_but_refuses_unknown_ones() {
+        // Arrange - a file that sets one key of [engine] and one of [threads], and nothing else
         use std::fs::File;
         use std::io::Write;
 
@@ -1047,6 +1047,9 @@ mod tests_cfg {
         let file_path = temp_dir.join("test_config_partial.toml");
 
         let toml_content = r#"
+            [engine]
+            shutdown_grace_period = 5
+
             [threads]
             worker_count = 16
         "#;
@@ -1060,7 +1063,37 @@ mod tests_cfg {
         // Cleanup
         let _ = std::fs::remove_file(&file_path);
 
-        // Assert - every key is required, so the missing ones are a parse error
+        // Assert - what the file sets is used; a key it leaves out ([engine]'s idle_wait) and the
+        // sections it leaves out take their defaults
+        let config = result.expect("a file may leave keys and sections out");
+        let defaults = Config::default();
+        assert_eq!(config.engine.shutdown_grace_period, 5);
+        assert_eq!(config.threads.worker_count, 16);
+        assert_eq!(config.engine.idle_wait, defaults.engine.idle_wait);
+        assert_eq!(config.init.root_dir, defaults.init.root_dir);
+        assert_eq!(config.service.can_pause, defaults.service.can_pause);
+        assert_eq!(
+            config.pipes.task_pipe_capacity,
+            defaults.pipes.task_pipe_capacity
+        );
+        assert_eq!(config.tasks.max_priority, defaults.tasks.max_priority);
+        assert_eq!(
+            config.debugging.is_debugging,
+            defaults.debugging.is_debugging
+        );
+
+        // Arrange - a file with a misspelled key
+        let file_path = temp_dir.join("test_config_misspelled.toml");
+        let mut file = File::create(&file_path).unwrap();
+        file.write_all(b"[threads]\nworker_cont = 16\n").unwrap();
+
+        // Act
+        let result = Config::load_config_from_file(file_path.to_str().unwrap());
+
+        // Cleanup
+        let _ = std::fs::remove_file(&file_path);
+
+        // Assert - an unknown key is still a parse error, so a typo doesn't quietly become a default
         assert!(matches!(
             result,
             Err(ThryveError::Config(ConfigError::FileParse { .. }))

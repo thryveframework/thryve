@@ -315,3 +315,93 @@ mod tests_run_service {
         assert!(ctx.config.service.can_pause); // can_pause should be true
     }
 }
+
+/// The service on Linux and macOS: it runs until SIGTERM arrives, or until a `Fin` ends the
+/// engine, and then returns once the engine has finalized. On Windows the service needs the
+/// service manager, so it's tested in `windows_service_e2e`.
+#[cfg(unix)]
+mod tests_run_service_on_unix {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use thryve_run::run::run_service::{create_service, try_run_as_service};
+    use thryve_utils::bases::plugin::Plugin;
+    use thryve_utils::cfg::config::Config;
+    use thryve_utils::errors::ThryveError;
+    use thryve_utils::res::TaskResult;
+    use thryve_utils::traits::plugin_logic::PlgLogic;
+
+    use crate::shutdown_and_startup::{fresh_dir, read_log, stop_service_once_started};
+
+    struct FinisherLogic;
+    impl PlgLogic for FinisherLogic {
+        thryve_utils::impl_as_any!(FinisherLogic);
+        fn clean_up(&self) -> Result<(), ThryveError> {
+            Ok(())
+        }
+    }
+
+    /// A config whose root folder is `dir`, so the run's logs land in a folder of the test's own.
+    fn config_in(dir: &Path) -> Config {
+        let mut config = Config::default();
+        config.init.root_dir = dir.display().to_string();
+        config
+    }
+
+    #[test]
+    fn on_unix_the_service_stops_gracefully_on_sigterm() {
+        // Arrange
+        let dir = fresh_dir("unix_service_sigterm");
+        let (service, ctx) = create_service(config_in(&dir));
+
+        // Running a service installs a process-wide panic hook; see
+        // tests_run_interactive::test_run_interactive_processes_task_and_exits_on_fin.
+        let prev_hook = std::panic::take_hook();
+
+        // Act - this thread runs the service; another sends SIGTERM once it has started
+        let stopper = stop_service_once_started(&dir);
+        let result = try_run_as_service(service, ctx);
+        let log_dir = stopper.join().unwrap();
+
+        std::panic::set_hook(prev_hook);
+
+        // Assert - it returned on its own, and the engine finalized before it did
+        assert!(result.is_ok(), "{result:?}");
+        let log_dir = log_dir.expect("the service never created its log folder");
+        let main = read_log(&log_dir, "Main.log");
+        assert!(main.contains("Engine Finalized"), "{main}");
+    }
+
+    #[test]
+    fn on_unix_the_service_ends_when_a_fin_ends_the_engine() {
+        // Arrange - a plugin whose entry point returns `Fin`, so no signal is needed
+        let dir = fresh_dir("unix_service_fin");
+        let (service, mut ctx) = create_service(config_in(&dir));
+        let plugin = Plugin::new(
+            "Finisher",
+            Arc::new(FinisherLogic),
+            ctx.packet_handle(),
+            TaskResult::fin,
+        )
+        .unwrap();
+        ctx.plugins.push(plugin);
+
+        let prev_hook = std::panic::take_hook();
+
+        // Act
+        let result = try_run_as_service(service, ctx);
+
+        std::panic::set_hook(prev_hook);
+
+        // Assert
+        assert!(result.is_ok(), "{result:?}");
+        let log_dir = std::fs::read_dir(dir.join("log"))
+            .unwrap()
+            .next()
+            .expect("the run's log folder")
+            .unwrap()
+            .path();
+        let main = read_log(&log_dir, "Main.log");
+        assert!(main.contains("Engine Finalized"), "{main}");
+    }
+}

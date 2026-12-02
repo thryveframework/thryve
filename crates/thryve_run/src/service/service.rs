@@ -7,35 +7,42 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Windows service implementation for the Thryve engine.
-//!
-//! This module provides the core functionality for running the Thryve engine as a
-//! Windows service, enabling background execution with system-level integration.
+//! The service mode: the Thryve engine running in the background, started and stopped by the
+//! system's service manager.
 //!
 //! # Overview
 //!
-//! The [`Thryve`] struct encapsulates a Windows service instance and manages its
-//! lifecycle, including start, stop, pause, and resume operations. It coordinates
-//! with the Thryve engine to process tasks and notifications while responding to
-//! service control manager commands.
+//! The [`Thryve`] struct runs the engine as a service and manages its lifecycle. Its API is the
+//! same on every platform; what the service answers to differs:
+//!
+//! - **Windows**: the service registers with the Service Control Manager, which sends Start,
+//!   Stop, Pause and Resume.
+//! - **Linux and macOS**: systemd or launchd start the program as an ordinary process and stop it
+//!   with the SIGTERM signal. The service starts its engine at once and runs until SIGTERM
+//!   arrives. There's no pause there, and `can_pause` and `can_stop` have no effect.
 //!
 //! # Service Lifecycle
 //!
 //! 1. **Creation**: A new [`Thryve`] instance is created with a [`Config`]
 //! 2. **Setup**: The engine is set up through the shared startup sequence
 //!    ([`EngineInitialization`]) before the service connects to anything, so a failed setup is
-//!    returned as an error
-//! 3. **Registration**: The service registers with the Windows Service Control Manager
-//! 4. **Execution**: The service listens for commands and manages the engine lifecycle
-//! 5. **Termination**: The service gracefully shuts down the engine on stop commands
+//!    returned as an error. On Linux and macOS, SIGTERM is registered before that
+//! 3. **Registration** (Windows): The service registers with the Service Control Manager
+//! 4. **Execution**: The service runs the engine and answers the service manager
+//! 5. **Termination**: The service gracefully shuts down the engine on Stop (Windows) or SIGTERM
+//!    (Linux and macOS)
 //!
 //! # Supported Commands
+//!
+//! On Windows:
 //!
 //! - **Start**: Hands the prepared engine to its thread, which starts processing. A second
 //!   `Start` is logged and ignored
 //! - **Stop**: Gracefully shuts down the engine and terminates the service
 //! - **Pause**: Suspends engine processing while maintaining state
 //! - **Resume**: Resumes engine processing after a pause
+//!
+//! On Linux and macOS, SIGTERM does what Stop does, and the engine starts as soon as it's set up.
 //!
 //! # Example
 //!
@@ -49,14 +56,20 @@
 //! # Ok::<(), thryve_utils::errors::ThryveError>(())
 //! ```
 
-use crossbeam::channel::{bounded, unbounded};
+#[cfg(windows)]
+use windows_services::{Command, Service};
+
+#[cfg(unix)]
+use std::{marker::PhantomData, time::Duration};
+
 use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
-use thryve_core::runtime::engine::Engine;
-use windows_services::{Command, Service};
 
+use crossbeam::channel::{bounded, unbounded};
+
+use thryve_core::runtime::engine::Engine;
 use thryve_utils::packets::notif_log::Log;
 use thryve_utils::packets::packet_handle::PacketHandle;
 use thryve_utils::{
@@ -66,21 +79,22 @@ use thryve_utils::{
 
 use crate::init::init::EngineInitialization;
 
-/// A Windows service wrapper for the Thryve engine.
+/// The Thryve engine running as a service.
 ///
-/// This struct encapsulates a Windows service instance and manages the lifecycle
-/// of the Thryve engine when running as a service. It handles service control
-/// commands (start, stop, pause, resume) and coordinates engine execution.
+/// It manages the lifecycle of the engine when it runs as a service. On Windows it handles the
+/// Service Control Manager's commands (start, stop, pause, resume); on Linux and macOS it starts
+/// the engine at once and stops it on SIGTERM.
 ///
 /// # Fields
 ///
 /// - `is_running`: Atomic flag indicating whether the service is currently running
 /// - `is_paused`: Atomic flag indicating whether the service is currently paused
-/// - `service_instance`: The underlying Windows service instance
+/// - `windows_service_instance` (Windows): The underlying Windows service instance
 ///
 /// # Lifetime Parameter
 ///
-/// - `'a`: The lifetime of the service instance, tied to the Windows service handle
+/// - `'a`: On Windows, the lifetime of the service instance, tied to the Windows service handle.
+///   On Linux and macOS it holds nothing; it's there so that the type is the same everywhere
 ///
 /// # Example
 ///
@@ -98,17 +112,23 @@ pub struct Thryve<'a> {
     pub is_running: Arc<AtomicBool>,
     /// Whether the engine should be paused. The engine loop pauses or resumes to match it.
     pub is_paused: Arc<AtomicBool>,
+
+    #[cfg(windows)]
     /// The Windows service this wraps.
-    pub service_instance: Service<'a>,
+    pub windows_service_instance: Service<'a>,
+
+    /// Holds the lifetime `'a`, which only the Windows service uses.
+    #[cfg(unix)]
+    pub _marker: PhantomData<&'a ()>,
 }
 
 impl<'a> Thryve<'a> {
     /// Creates a new Thryve service instance with the given configuration.
     ///
-    /// This constructor initializes the Windows service with the specified capabilities
-    /// (pause/stop) based on the configuration, creates the communication channels
-    /// for task and notification pipes, and returns both the service instance and
-    /// the context required for engine execution.
+    /// On Windows, this constructor sets the service's capabilities (pause/stop) from the
+    /// configuration. On every platform, it creates the communication channels for task and
+    /// notification pipes, and returns both the service instance and the context required for
+    /// engine execution.
     ///
     /// # Arguments
     ///
@@ -125,7 +145,8 @@ impl<'a> Thryve<'a> {
     ///
     /// # Service Capabilities
     ///
-    /// The service capabilities are configured based on the `config.service` settings:
+    /// On Windows, the service capabilities are configured based on the `config.service`
+    /// settings (on Linux and macOS they have no effect):
     /// - If `can_pause` is true, the service supports pause/resume commands
     /// - If `can_stop` is true, the service supports stop commands
     ///
@@ -145,19 +166,31 @@ impl<'a> Thryve<'a> {
         let (status_tx, status_rx) = unbounded();
 
         // Initialize the service struct with the created channels and the service instance.
+        #[cfg(windows)]
         let mut svc: Thryve<'a> = Thryve {
             is_running: Arc::new(AtomicBool::new(false)),
             is_paused: Arc::new(AtomicBool::new(false)),
-            service_instance: Service::new(),
+
+            windows_service_instance: Service::new(),
         };
 
+        #[cfg(unix)]
+        let svc: Thryve<'a> = Thryve {
+            is_running: Arc::new(AtomicBool::new(false)),
+            is_paused: Arc::new(AtomicBool::new(false)),
+
+            _marker: PhantomData,
+        };
+
+        #[cfg(windows)]
         // Set the service capabilities based on the configuration.
         if config.service.can_pause {
-            svc.service_instance.can_pause();
+            svc.windows_service_instance.can_pause();
         }
 
+        #[cfg(windows)]
         if config.service.can_stop {
-            svc.service_instance.can_stop();
+            svc.windows_service_instance.can_stop();
         }
 
         // Create the context that will be passed to the engine, containing the configuration, channels, and packet handle.
@@ -180,10 +213,12 @@ impl<'a> Thryve<'a> {
 
     /// Runs the Thryve service and manages its execution lifecycle.
     ///
-    /// This is the primary entry point for service execution. It sets the engine up first,
-    /// then registers the service with the Windows Service Control Manager and blocks, listening
-    /// for control commands, until the service stops. The engine runs in a dedicated thread to
-    /// ensure the service remains responsive to control commands at all times.
+    /// This is the primary entry point for service execution. It sets the engine up first, then
+    /// blocks until the service stops. On Windows it registers with the Service Control Manager
+    /// and listens for its commands. On Linux and macOS it registers for SIGTERM before the
+    /// setup, starts the engine as soon as it's set up, and checks for SIGTERM about ten times a
+    /// second. The engine runs in a dedicated thread, so the service stays responsive at all
+    /// times.
     ///
     /// # Arguments
     ///
@@ -205,7 +240,7 @@ impl<'a> Thryve<'a> {
     ///
     /// # Behavior
     ///
-    /// The service responds to the following commands:
+    /// On Windows, the service responds to the following commands:
     ///
     /// - **Start**: Sets the running flag, then hands the prepared engine to its thread, which
     ///   begins processing tasks and notifications. A second `Start` finds no engine left to hand
@@ -215,14 +250,21 @@ impl<'a> Thryve<'a> {
     /// - **Pause**: Sets the pause flag, causing the engine to suspend processing
     /// - **Resume**: Clears the pause flag, allowing the engine to resume processing
     ///
-    /// A `Fin` task result also ends the engine loop; the engine is then already finalized.
+    /// On Linux and macOS, the running flag is set and the engine handed over as soon as it's set
+    /// up, and SIGTERM does what Stop does. There's no pause.
+    ///
+    /// A `Fin` task result also ends the engine loop; the engine is then already finalized. On
+    /// Linux and macOS the service then returns; on Windows it waits for Stop.
     ///
     /// # Errors
     ///
     /// - Returns the error of the first setup step that fails, before connecting to the service
     ///   manager. See [`EngineInitialization::prepare`] for the list.
-    /// - Returns [`StartupError::Service`] if the process wasn't started by the service manager.
-    ///   The prepared engine is then stopped again.
+    /// - On Windows, returns [`StartupError::Service`] if the process wasn't started by the service
+    ///   manager. The prepared engine is then stopped again.
+    /// - On Linux and macOS, returns [`StartupError::StopSignalRegistration`] if SIGTERM can't be
+    ///   registered, before anything is set up; and the error of handing the engine to its thread
+    ///   (see [`EngineInitialization::complete_and_run`]), which stops the engine again.
     ///
     /// Either way, no Thryve thread is left running, and the error is written to `Error.log` once
     /// the log folder exists.
@@ -255,6 +297,14 @@ impl<'a> Thryve<'a> {
             Arc::new(Mutex::new(None));
         let engine_thread_clone = engine_thread.clone();
 
+        #[cfg(unix)]
+        let term = Arc::new(AtomicBool::new(false));
+        #[cfg(unix)]
+        let register_result =
+            signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&term));
+        #[cfg(unix)]
+        register_result.map_err(|e| StartupError::StopSignalRegistration { source: e })?;
+
         // The prepared engine. Start takes it out of the slot; if the service manager can't be
         // reached, run_service takes it back out to abort it.
         let eng_init_slot: Arc<Mutex<Option<EngineInitialization>>> = Arc::new(Mutex::new(Some(
@@ -264,82 +314,134 @@ impl<'a> Thryve<'a> {
         )));
         let eng_init_slot_clone = eng_init_slot.clone();
 
-        // The service instance will call the closure whenever a command is received.
-        // Start hands the prepared engine to its thread, Stop clears the running flag and waits
-        // for the thread, and Pause and Resume flip the pause flag.
-        // The engine will run until the is_running flag is set to false.
-        // The engine will finalize itself when the is_running flag is set to false.
-        let service_run = self
-            .service_instance
-            .run(move |_service, command| match command {
-                Command::Start => {
-                    is_running.store(true, Ordering::SeqCst);
+        #[cfg(windows)]
+        {
+            // The service instance will call the closure whenever a command is received.
+            // Start hands the prepared engine to its thread, Stop clears the running flag and waits
+            // for the thread, and Pause and Resume flip the pause flag.
+            // The engine will run until the is_running flag is set to false.
+            // The engine will finalize itself when the is_running flag is set to false.
+            let service_run =
+                self.windows_service_instance
+                    .run(move |_service, command| match command {
+                        Command::Start => {
+                            is_running.store(true, Ordering::SeqCst);
 
-                    if let Some(eng_init) = eng_init_slot_clone
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take()
-                    {
-                        if let Ok(handle) = eng_init.complete_and_run() {
-                            // Store the thread handle in the engine_thread variable so that we can join it later when stopping the service.
-                            *engine_thread_clone
+                            if let Some(eng_init) = eng_init_slot_clone
                                 .lock()
-                                .unwrap_or_else(PoisonError::into_inner) = Some(handle);
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .take()
+                            {
+                                if let Ok(handle) = eng_init.complete_and_run() {
+                                    // Store the thread handle in the engine_thread variable so that we can join it later when stopping the service.
+                                    *engine_thread_clone
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner) = Some(handle);
+                                }
+                            } else {
+                                packet_handle.send_status_log(Log::err(
+                                    "service 'start' called multiple times".to_string(),
+                                ));
+                            }
                         }
-                    } else {
-                        packet_handle.send_status_log(Log::err(
-                            "service 'start' called multiple times".to_string(),
-                        ));
-                    }
-                }
 
-                // When the stop command is received, the is_running flag is set to false to signal the engine to stop running and finalize itself.
-                Command::Stop => {
-                    // Set the is_running flag to false to signal the engine to stop running and finalize itself.
-                    is_running.store(false, Ordering::SeqCst);
-                    if let Some(handle) = engine_thread
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take()
-                    {
-                        // Thread join failure is a fatal error - the engine thread panicked
-                        if let Err(e) = handle.join() {
-                            // Thread join error indicates the engine thread panicked
-                            // This is a critical failure that requires immediate attention
-                            packet_handle.send_status_log(Log::err(format!(
-                                "Engine thread join error (thread panicked): {:?}",
-                                e
-                            )));
+                        // When the stop command is received, the is_running flag is set to false to signal the engine to stop running and finalize itself.
+                        Command::Stop => {
+                            // Set the is_running flag to false to signal the engine to stop running and finalize itself.
+                            is_running.store(false, Ordering::SeqCst);
+                            if let Some(handle) = engine_thread
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .take()
+                            {
+                                // Thread join failure is a fatal error - the engine thread panicked
+                                if let Err(e) = handle.join() {
+                                    // Thread join error indicates the engine thread panicked
+                                    // This is a critical failure that requires immediate attention
+                                    packet_handle.send_status_log(Log::err(format!(
+                                        "Engine thread join error (thread panicked): {:?}",
+                                        e
+                                    )));
+                                }
+                            }
                         }
-                    }
+
+                        // When the pause command is received, the pause flag is set to true to signal the engine to pause its execution.
+                        Command::Pause => {
+                            pause_flag.store(true, Ordering::SeqCst);
+                        }
+
+                        // When the resume command is received, the pause flag is set to false to signal the engine to resume its execution.
+                        Command::Resume => {
+                            pause_flag.store(false, Ordering::SeqCst);
+                        }
+                        _ => {}
+                    });
+
+            if let Err(error) = service_run {
+                let error = StartupError::Service {
+                    error: error.to_string(),
+                }
+                .into();
+                if let Some(eng_init) = eng_init_slot
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+                {
+                    eng_init.abort(&error);
                 }
 
-                // When the pause command is received, the pause flag is set to true to signal the engine to pause its execution.
-                Command::Pause => {
-                    pause_flag.store(true, Ordering::SeqCst);
-                }
-
-                // When the resume command is received, the pause flag is set to false to signal the engine to resume its execution.
-                Command::Resume => {
-                    pause_flag.store(false, Ordering::SeqCst);
-                }
-                _ => {}
-            });
-
-        if let Err(error) = service_run {
-            let error = StartupError::Service {
-                error: error.to_string(),
+                return Err(error);
             }
-            .into();
-            if let Some(eng_init) = eng_init_slot
+        }
+
+        #[cfg(unix)]
+        {
+            is_running.store(true, Ordering::SeqCst);
+
+            if let Some(eng_init) = eng_init_slot_clone
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take()
             {
-                eng_init.abort(&error);
+                let handle = eng_init.complete_and_run()?;
+
+                // Store the thread handle in the engine_thread variable so that we can join it later when stopping the service.
+                *engine_thread_clone
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(handle);
             }
 
-            return Err(error);
+            while !term.load(Ordering::Relaxed) {
+                if let Some(handle) = engine_thread
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_ref()
+                {
+                    if handle.is_finished() {
+                        break;
+                    } else {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            }
+
+            is_running.store(false, Ordering::SeqCst);
+            if let Some(handle) = engine_thread
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                // Thread join failure is a fatal error - the engine thread panicked
+                if let Err(e) = handle.join() {
+                    // Thread join error indicates the engine thread panicked
+                    // This is a critical failure that requires immediate attention
+                    packet_handle.send_status_log(Log::err(format!(
+                        "Engine thread join error (thread panicked): {:?}",
+                        e
+                    )));
+                }
+            }
         }
 
         Ok(())
@@ -348,19 +450,18 @@ impl<'a> Thryve<'a> {
 
 /// The service's loop, run on the engine thread.
 ///
-/// Runs until `Stop` clears `is_running`, or a `Fin` task result finalizes the engine (which sets
-/// its exit flag). On every turn it matches the engine to `pause_flag`: it pauses or resumes the
-/// engine when the flag changes, and sleeps while paused. At the end it finalizes the engine,
-/// unless a `Fin` task already did.
+/// Runs until `Stop` (on Linux and macOS, SIGTERM) clears `is_running`, or a `Fin` task result
+/// finalizes the engine (which sets its exit flag). On every turn it matches the engine to
+/// `pause_flag`: it pauses or resumes the engine when the flag changes, and sleeps while paused.
+/// At the end it finalizes the engine, unless a `Fin` task already did.
 ///
 /// # Arguments
 ///
-/// * `eng` - The engine, handed over by `Start`
-/// * `is_running` - Cleared by `Stop`
-/// * `pause_flag` - Set by `Pause`, cleared by `Resume`
+/// * `eng` - The engine, handed over by `Start` (on Linux and macOS, as soon as it's set up)
+/// * `is_running` - Cleared by `Stop`, or on Linux and macOS by SIGTERM
+/// * `pause_flag` - Set by `Pause`, cleared by `Resume`; never set on Linux and macOS
 ///
-/// Public, but hidden from the docs, only so that the tests can run it: the service itself needs
-/// the Windows service manager.
+/// Public, but hidden from the docs, only so that the tests can run it on its own.
 #[doc(hidden)]
 pub fn engine_loop(mut eng: Engine, is_running: Arc<AtomicBool>, pause_flag: Arc<AtomicBool>) {
     // The engine will run in a loop until the is_running flag is set to false.
@@ -383,8 +484,9 @@ pub fn engine_loop(mut eng: Engine, is_running: Arc<AtomicBool>, pause_flag: Arc
     }
 
     // Finalize the engine by performing any necessary cleanup operations before shutting down.
-    // Only `Stop` gets here (a `Fin` has already finalized the engine). Someone asked for this
-    // stop, so the summary of lost work, if any, goes to `Main.log`.
+    // Only `Stop` (on Linux and macOS, SIGTERM) gets here: a `Fin` has already finalized the
+    // engine. Someone asked for this stop, so the summary of lost work, if any, goes to
+    // `Main.log`.
     if !eng.exit_flag {
         eng.finalize(true);
     }

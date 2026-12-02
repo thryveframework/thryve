@@ -770,7 +770,7 @@ mod tests_packet_handle {
 }
 
 mod tests_notif_log {
-    use std::time::SystemTime;
+    use jiff::ZonedDateTime;
 
     use thryve_utils::packets::notif_log::*;
 
@@ -886,7 +886,7 @@ mod tests_notif_log {
     #[test]
     fn test_timestamp_is_set_on_notification() {
         // Arrange
-        let before = SystemTime::now();
+        let before = ZonedDateTime::now();
 
         // Act
         let notif = Log::log("Message".to_string(), "Main");

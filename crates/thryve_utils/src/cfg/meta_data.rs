@@ -25,9 +25,7 @@
 //! - `datetime`: The local time when the system was initialized
 //! - `dir_data`: Directory paths and log file handles
 
-use std::time::SystemTime;
-
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 
 use crate::cfg::{dir_data::DirData, metrics::Metrics};
 
@@ -53,7 +51,7 @@ use crate::cfg::{dir_data::DirData, metrics::Metrics};
 #[derive(Clone)]
 pub struct MetaData {
     /// The local time when the system was initialized.
-    pub datetime: DateTime<Local>,
+    pub datetime: ZonedDateTime,
     /// Directory paths and log file handles.
     pub dir_data: DirData,
     /// Metrics for debugging and calculations.
@@ -79,7 +77,7 @@ impl Default for MetaData {
     /// ```
     fn default() -> Self {
         Self {
-            datetime: SystemTime::now().into(),
+            datetime: ZonedDateTime::now(),
             dir_data: DirData::default(),
             metrics: Metrics::default(),
         }
@@ -108,7 +106,7 @@ impl MetaData {
     ///
     /// let meta_data = MetaData::new(datetime, dir_data);
     /// ```
-    pub fn new(datetime: DateTime<Local>, dir_data: DirData) -> Self {
+    pub fn new(datetime: ZonedDateTime, dir_data: DirData) -> Self {
         let metrics = Metrics::default();
 
         Self {

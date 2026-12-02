@@ -7,11 +7,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Windows service mode execution for the Thryve engine.
+//! Service mode execution for the Thryve engine.
 //!
-//! This module provides functionality for running the Thryve engine as a Windows service,
-//! enabling the application to run in the background with system-level privileges and
-//! automatic startup capabilities.
+//! This module provides functionality for running the Thryve engine as a service, in the
+//! background: on Windows, one that the Service Control Manager starts and stops; on Linux and
+//! macOS, a program that systemd or launchd runs and stops with SIGTERM.
 //!
 //! # Overview
 //!
@@ -46,7 +46,7 @@ use thryve_utils::{
 /// Creates a new Thryve service instance with the provided configuration.
 ///
 /// This function constructs and initializes a [`Thryve`] service ready for execution
-/// as a Windows service. It packages the service instance together with the context
+/// as a service. It packages the service instance together with the context
 /// required for its operation. Nothing is created on disk yet: the folders and log files are
 /// created when the service runs.
 ///
@@ -75,9 +75,10 @@ pub fn create_service<'a>(config: Config) -> (Thryve<'a>, Ctx) {
 
 /// Runs the Thryve service with the provided context.
 ///
-/// This is the primary entry point for executing the application as a Windows service. It
-/// hands the service and the context to [`Thryve::run_service`], which sets the engine up,
-/// connects to the service manager and blocks until the service stops.
+/// This is the primary entry point for executing the application as a service. It hands the
+/// service and the context to [`Thryve::run_service`], which sets the engine up, connects to the
+/// service manager (Windows) or registers for SIGTERM (Linux and macOS), and blocks until the
+/// service stops.
 ///
 /// # Arguments
 ///
@@ -87,10 +88,12 @@ pub fn create_service<'a>(config: Config) -> (Thryve<'a>, Ctx) {
 /// # Errors
 ///
 /// Returns the error of a failed setup (see
-/// [`EngineInitialization::prepare`](crate::init::init::EngineInitialization::prepare)), or
-/// [`StartupError::Service`](thryve_utils::errors::StartupError::Service) if the process wasn't
-/// started by the service manager. Either way, every thread the setup started is stopped, and
-/// the error is written to `Error.log` once the log folder exists.
+/// [`EngineInitialization::prepare`](crate::init::init::EngineInitialization::prepare)). On
+/// Windows, also [`StartupError::Service`](thryve_utils::errors::StartupError::Service) if the
+/// process wasn't started by the service manager; on Linux and macOS,
+/// [`StartupError::StopSignalRegistration`](thryve_utils::errors::StartupError::StopSignalRegistration)
+/// if SIGTERM can't be registered. Either way, every thread the setup started is stopped, and the
+/// error is written to `Error.log` once the log folder exists.
 ///
 /// # Examples
 ///

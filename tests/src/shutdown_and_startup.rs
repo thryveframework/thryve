@@ -53,10 +53,10 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
 use crossbeam::channel::{bounded, unbounded};
+use jiff::ZonedDateTime;
 
 use thryve_core::runtime::engine::Engine;
 use thryve_observers::logger::LoggerObserver;
@@ -165,7 +165,7 @@ pub(crate) fn loaded_engine(
     config.engine.shutdown_grace_period = grace_period;
 
     let mut ctx = Ctx::new(config, task_rx, notif_rx, status_rx, packet_handle.clone());
-    let datetime: DateTime<Local> = SystemTime::now().into();
+    let datetime = ZonedDateTime::now();
     ctx.meta_data = MetaData::new(datetime, DirData::new(dir.to_path_buf(), log_files));
     let topology_dir = dir.join("topology");
     std::fs::create_dir_all(&topology_dir).unwrap();
@@ -259,6 +259,33 @@ pub(crate) fn read_log(dir: &Path, file: &str) -> String {
     std::fs::read_to_string(dir.join(file)).unwrap()
 }
 
+/// Sends this process SIGTERM once a service run with `dir` as its root folder has started, and
+/// hands back that run's log folder, or `None` if no log folder appeared within 10 seconds.
+///
+/// The service registers its stop signal before it sets the engine up, and the log folder is
+/// among the first things it sets up. So once the folder is there, SIGTERM reaches the service
+/// instead of ending the test process. It never panics: while a service runs, Thryve's panic
+/// hook would end the whole process.
+#[cfg(unix)]
+pub(crate) fn stop_service_once_started(dir: &Path) -> std::thread::JoinHandle<Option<PathBuf>> {
+    let logs = dir.join("log");
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            let folder = std::fs::read_dir(&logs)
+                .ok()
+                .and_then(|mut entries| entries.next())
+                .and_then(Result::ok);
+            if let Some(folder) = folder {
+                let _ = signal_hook::low_level::raise(signal_hook::consts::SIGTERM);
+                return Some(folder.path());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    })
+}
+
 /// The summary line a shutdown writes for these counts of lost work.
 pub(crate) fn summary_line(
     tasks: usize,
@@ -267,9 +294,15 @@ pub(crate) fn summary_line(
     still_running: usize,
 ) -> String {
     let total = tasks + notifs + results + still_running;
+    // A counted word takes an "s", except after 1.
+    let s = |count: usize| if count == 1 { "" } else { "s" };
     format!(
-        "thryve exited leaving {total} things not done: {tasks} lost tasks, {notifs} lost \
-         notifications, {results} lost task results, {still_running} still running"
+        "thryve exited leaving {total} thing{} not done: {tasks} lost task{}, {notifs} lost \
+         notification{}, {results} lost task result{}, {still_running} still running",
+        s(total),
+        s(tasks),
+        s(notifs),
+        s(results)
     )
 }
 
@@ -917,15 +950,19 @@ mod lost_work {
         let errors = read_log(&dir, "Error.log");
         assert!(
             errors.contains(
-                "thryve exited leaving 5 things not done: 2 lost tasks, 1 lost notifications, \
-                 1 lost task results, 1 still running"
+                "thryve exited leaving 5 things not done: 2 lost tasks, 1 lost notification, \
+                 1 lost task result, 1 still running"
             ),
             "{errors}"
         );
         // Written once, and only there; with debugging off, there are no details.
-        assert_eq!(errors.matches("things not done").count(), 1, "{errors}");
+        assert_eq!(
+            errors.matches("thryve exited leaving").count(),
+            1,
+            "{errors}"
+        );
         let main = read_log(&dir, "Main.log");
-        assert!(!main.contains("things not done"), "{main}");
+        assert!(!main.contains("thryve exited leaving"), "{main}");
         let debug = read_log(&dir, "Debug.log");
         assert!(!debug.contains("not done"), "{debug}");
     }
@@ -949,7 +986,7 @@ mod lost_work {
         let main = read_log(&dir, "Main.log");
         assert!(main.contains(&summary_line(0, 0, 1, 0)), "{main}");
         let errors = read_log(&dir, "Error.log");
-        assert!(!errors.contains("things not done"), "{errors}");
+        assert!(!errors.contains("thryve exited leaving"), "{errors}");
 
         // "Engine Finalized" still comes after it.
         let last = main.lines().rfind(|line| !line.trim().is_empty());
@@ -977,7 +1014,7 @@ mod lost_work {
 
         for file in ["Main.log", "Error.log"] {
             let log = read_log(&dir, file);
-            assert!(!log.contains("things not done"), "{file}:\n{log}");
+            assert!(!log.contains("thryve exited leaving"), "{file}:\n{log}");
         }
     }
 

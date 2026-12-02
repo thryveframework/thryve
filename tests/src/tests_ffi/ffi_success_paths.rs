@@ -569,15 +569,14 @@ mod tests_ffi_service_create_ctx_wiring {
 }
 
 mod tests_ffi_service_run_success {
-    use thryve_ffi::{
-        ThryveStatus, thryve_config_default, thryve_config_free, thryve_service_create,
-        thryve_service_run,
-    };
+    use thryve_ffi::{ThryveStatus, thryve_config_free, thryve_service_create, thryve_service_run};
 
+    /// On Windows, a service has to be started by the service manager, and a test process isn't.
+    #[cfg(windows)]
     #[test]
     fn test_service_run_outside_service_manager_returns_invalid_state() {
         // Arrange
-        let config = thryve_config_default();
+        let config = thryve_ffi::thryve_config_default();
         let created = thryve_service_create(config);
 
         // thryve_service_run starts the engine before it connects to the service
@@ -601,6 +600,47 @@ mod tests_ffi_service_run_success {
 
         // Assert
         assert_eq!(status, ThryveStatus::InvalidState);
+    }
+
+    /// On Linux and macOS, the service runs until SIGTERM, then returns `Ok` once the engine has
+    /// finalized.
+    #[cfg(unix)]
+    #[test]
+    fn test_service_run_stops_gracefully_on_sigterm() {
+        use crate::shutdown_and_startup::{fresh_dir, read_log, stop_service_once_started};
+
+        // Arrange - the C library has no setter for the root folder, so a file sets only that
+        let dir = fresh_dir("ffi_unix_service_sigterm");
+        let file = dir.join("thryve.toml");
+        std::fs::write(
+            &file,
+            format!("[init]\nroot_dir = {:?}\n", dir.display().to_string()),
+        )
+        .unwrap();
+        let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        let config = unsafe { thryve_ffi::thryve_config_from_file(path.as_ptr()) };
+        assert!(!config.is_null(), "the config file didn't load");
+        let created = thryve_service_create(config);
+
+        // Same panic hook containment as the Windows test above.
+        let prev_hook = std::panic::take_hook();
+
+        // Act - service_run takes ownership of both service and ctx; another thread sends
+        // SIGTERM once the service has started
+        let stopper = stop_service_once_started(&dir);
+        let status = thryve_service_run(created.service, created.ctx);
+        let log_dir = stopper.join().unwrap();
+
+        std::panic::set_hook(prev_hook);
+
+        // Cleanup - service_run already freed service and ctx
+        thryve_config_free(config);
+
+        // Assert
+        assert_eq!(status, ThryveStatus::Ok);
+        let log_dir = log_dir.expect("the service never created its log folder");
+        let main = read_log(&log_dir, "Main.log");
+        assert!(main.contains("Engine Finalized"), "{main}");
     }
 }
 

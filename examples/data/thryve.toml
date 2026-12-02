@@ -1,6 +1,6 @@
 # The configuration every example uses: Thryve's defaults, with graph mode on, so that Topology shows the
-# run's task graph at shutdown (once Topology.exe sits next to the example's program), and without the
-# debugging wait before the engine starts.
+# run's task graph at shutdown (once Topology, `Topology.exe` on Windows, sits next to the example's
+# program), and without the debugging wait before the engine starts.
 [init]
 root_dir = ""
 

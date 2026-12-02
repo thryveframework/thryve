@@ -24,7 +24,8 @@
 
 use std::fs::File;
 use std::sync::Arc;
-use std::time::SystemTime;
+
+use jiff::ZonedDateTime;
 
 use crate::bases::notif::Notif;
 use crate::extras::log_format::{log_line, write_line};
@@ -171,7 +172,7 @@ impl Log {
     /// ```
     pub fn display(
         &self,
-        timestamp: SystemTime,
+        timestamp: ZonedDateTime,
         notif_type: &str,
         note: Option<&str>,
         file: Arc<File>,
