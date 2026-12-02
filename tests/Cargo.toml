@@ -12,11 +12,11 @@
 
 
 [dependencies]
-    thryve_core = { path = "../crates/thryve_core" , version = "0.1.0"}
-    thryve_utils = { path = "../crates/thryve_utils" , version = "0.1.0"}
-    thryve_observers = { path = "../crates/thryve_observers" , version = "0.1.0"}
-    thryve_run = { path = "../crates/thryve_run" , version = "0.1.0" }
-    thryve_ffi = { path = "../crates/thryve_ffi" , version = "0.1.0" }
+    thryve_core = { path = "../crates/thryve_core" , version = "0.2.0"}
+    thryve_utils = { path = "../crates/thryve_utils" , version = "0.2.0"}
+    thryve_observers = { path = "../crates/thryve_observers" , version = "0.2.0"}
+    thryve_run = { path = "../crates/thryve_run" , version = "0.2.0" }
+    thryve_ffi = { path = "../crates/thryve_ffi" , version = "0.2.0" }
 
     strum.workspace = true
     strum_macros.workspace = true

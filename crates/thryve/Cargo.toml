@@ -1,6 +1,6 @@
 [package]
     name = "thryve"
-    version = "0.1.0"
+    version = "0.2.0"
     edition.workspace = true
     rust-version.workspace = true
     license.workspace = true
@@ -17,5 +17,5 @@
     targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
 
 [dependencies]
-    thryve_utils = { path = "../thryve_utils" , version = "0.1.0"}
-    thryve_run = { path = "../thryve_run" , version = "0.1.0"}
+    thryve_utils = { path = "../thryve_utils" , version = "0.2.0"}
+    thryve_run = { path = "../thryve_run" , version = "0.2.0"}
